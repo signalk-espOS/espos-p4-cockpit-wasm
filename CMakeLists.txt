@@ -66,8 +66,13 @@ endif()
 # checkout from before they existed still builds.
 file(GLOB FW_FONTS CONFIGURE_DEPENDS "${FW_ROOT}/fonts/*.c")
 
+# Every widget source: widget_factory.cpp and the families beside it
+# (sail_widgets.cpp, ...). Globbed, so a checkout from before a family
+# existed still builds.
+file(GLOB FW_WIDGETS CONFIGURE_DEPENDS "${FW_ROOT}/widgets/*.cpp")
+
 add_library(jlp_widgets STATIC
-  "${FW_ROOT}/widgets/widget_factory.cpp"
+  ${FW_WIDGETS}
   "${FW_ROOT}/layout/layout_player.cpp"
   ${FW_FONTS}
   "${CMAKE_SOURCE_DIR}/src/wasm_stubs.cpp")

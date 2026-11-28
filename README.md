@@ -126,7 +126,7 @@ mod._free(p)
 
 The build pulls source from the firmware checkout next door:
 - LVGL → `../espos-p4-cockpit/managed_components/lvgl__lvgl`
-- widget_factory.cpp → `../espos-p4-cockpit/main/jlp/widgets/widget_factory.cpp`
+- widget_factory.cpp and the widget families beside it → `../espos-p4-cockpit/main/jlp/widgets/*.cpp`
 - ArduinoJson → `../espos-p4-cockpit/managed_components/bblanchon__arduinojson`
 
 So **build the firmware once first** before building this:
