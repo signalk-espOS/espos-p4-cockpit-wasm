@@ -402,10 +402,15 @@ void jlp_pointer(int x, int y, int pressed) {
 EMSCRIPTEN_KEEPALIVE
 const char* jlp_widget_catalog() { return jlp::kWidgetCatalogJson; }
 
+namespace jlp {
+void note_value_rx(const char* path);  // wasm_stubs.cpp
+}
+
 EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_float(const char* path, float v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
+  jlp::note_value_rx(path);
   lv_subject_set_float(s, v);
 }
 
@@ -413,6 +418,7 @@ EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_int(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
+  jlp::note_value_rx(path);
   lv_subject_set_int(s, v);
 }
 
@@ -420,6 +426,7 @@ EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_bool(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
+  jlp::note_value_rx(path);
   lv_subject_set_int(s, v ? 1 : 0);
 }
 

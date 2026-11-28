@@ -106,6 +106,23 @@ std::vector<std::string> SubjectRegistry::paths() const {
   return out;
 }
 
+// When the page last sent a value for each path: the firmware's stream
+// receipt time. A repeated equal value notifies no observer, and the trend
+// widget reads this to tell a steady sensor from a quiet one.
+std::unordered_map<std::string, int64_t>& value_rx_us() {
+  static std::unordered_map<std::string, int64_t> m;
+  return m;
+}
+
+void note_value_rx(const char* path) {
+  value_rx_us()[path] = esp_timer_get_time();
+}
+
+int64_t SubjectRegistry::stream_rx_us(const std::string& path) const {
+  auto it = value_rx_us().find(path);
+  return it == value_rx_us().end() ? 0 : it->second;
+}
+
 // Like the firmware, subjects outlive layouts: widgets of the previous
 // layout may still observe one during the swap, and a STRING subject points
 // into its entry's buffers. The firmware only drops subscriptions here, and
