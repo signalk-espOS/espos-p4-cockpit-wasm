@@ -28,8 +28,9 @@ std::map<int32_t, lv_font_t*>& fonts() {
 }
 
 const lv_font_t* ttf_font(int32_t screen_px) {
-  if (screen_px < 6) screen_px = 6;
-  if (screen_px > 256) screen_px = 256;
+  // jlp_set_scale allows 0.25 to 8, so every size the factor produces is
+  // drawn as asked; only nonsense below a pixel is lifted.
+  if (screen_px < 1) screen_px = 1;
   auto it = fonts().find(screen_px);
   if (it != fonts().end()) return it->second;
   lv_font_t* f = lv_tiny_ttf_create_data(jlp_montserrat_medium_ttf,
