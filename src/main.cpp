@@ -102,6 +102,10 @@ static EM_BOOL frame(double t, void*) {
   return EM_TRUE;
 }
 
+namespace jlp {
+void note_value_rx(const char* path);  // wasm_stubs.cpp
+}
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
@@ -401,10 +405,6 @@ void jlp_pointer(int x, int y, int pressed) {
 // designer exactly the kinds this build renders.
 EMSCRIPTEN_KEEPALIVE
 const char* jlp_widget_catalog() { return jlp::kWidgetCatalogJson; }
-
-namespace jlp {
-void note_value_rx(const char* path);  // wasm_stubs.cpp
-}
 
 EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_float(const char* path, float v) {
