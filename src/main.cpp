@@ -40,7 +40,10 @@
 // this, SDL's keydown handler captures every key on the page (the
 // canvas + document target) and the inspector inputs / F12 / Ctrl-R
 // stop working because preventDefault eats every keystroke.
+#include <SDL2/SDL.h>
 #include <SDL2/SDL_events.h>
+#include <SDL2/SDL_render.h>
+#include <SDL2/SDL_video.h>
 
 #include <ArduinoJson.h>
 
@@ -112,14 +115,42 @@ static EM_BOOL frame(double t, void*) {
 // One more column keeps the buffer whole; it is drawn like the rest.
 static int drawable_width(int w, int h) { return (w & 1) && (h & 1) ? w + 1 : w; }
 
+// The screen under the layout: the palette's color, or nothing at all on
+// a see-through canvas.
+static void paint_screen() {
+  lv_obj_t* scr = lv_screen_active();
+  lv_obj_set_style_bg_color(scr, lv_color_hex(jlp::theme::palette().screen),
+                            LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(
+      scr, jlp::theme::g_see_through ? LV_OPA_TRANSP : LV_OPA_COVER,
+      LV_PART_MAIN);
+  // LVGL's theme init restyles the bottom layer, the first of the
+  // display's screens, as an opaque screen while no layout is up.
+  if (jlp::theme::g_see_through) {
+    lv_obj_set_style_bg_opa(lv_layer_bottom(), LV_OPA_TRANSP, LV_PART_MAIN);
+  }
+}
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
 int jlp_init(int w, int h) {
   if (disp) return 0;  // idempotent
   lv_init();
+  // A see-through canvas needs a WebGL context with alpha, which SDL
+  // asks for only when told before the window exists, and SDL takes GL
+  // attributes only once its video part runs.
+  if (jlp::theme::g_see_through && SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+  }
   disp = lv_sdl_window_create(drawable_width(w, h), h);
   if (!disp) return -1;
+  if (jlp::theme::g_see_through) {
+    // 32-bit pixels with alpha, cleared to nothing before each frame.
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_ARGB8888);
+    SDL_SetRenderDrawColor(
+        static_cast<SDL_Renderer*>(lv_sdl_window_get_renderer(disp)), 0, 0, 0, 0);
+  }
   // Stop SDL from intercepting keyboard + mouse on the page. Each
   // SDL_EventState(..., SDL_DISABLE) call removes the corresponding
   // event class from SDL's processing AND tells emscripten's SDL2
@@ -142,9 +173,7 @@ int jlp_init(int w, int h) {
   pointer = lv_indev_create();
   lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(pointer, read_pointer);
-  lv_obj_t* scr = lv_screen_active();
-  lv_obj_set_style_bg_color(scr, lv_color_hex(jlp::theme::palette().screen),
-                            LV_PART_MAIN);
+  paint_screen();
   emscripten_request_animation_frame_loop(frame, nullptr);
   return 0;
 }
@@ -259,8 +288,7 @@ const char* jlp_apply_layout(const char* json) {
       jlp::parse_hex_color(theme["bg"] | (const char*)nullptr, &theme_bg)) {
     screen_bg = theme_bg;
   }
-  lv_obj_set_style_bg_color(staging, lv_color_hex(screen_bg), LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(staging, LV_OPA_COVER, LV_PART_MAIN);
+  jlp::theme::dress_screen(staging, screen_bg);
 
   JsonArrayConst widgets = screens[0]["widgets"];
   std::set<std::string> live_paths;
@@ -282,7 +310,7 @@ const char* jlp_apply_layout(const char* json) {
   lv_obj_clear_flag(staging, LV_OBJ_FLAG_HIDDEN);
   if (current_root) lv_obj_delete(current_root);
   current_root = staging;
-  lv_obj_set_style_bg_color(screen, lv_color_hex(pal.screen), LV_PART_MAIN);
+  paint_screen();
   if (json != last_layout.c_str()) last_layout = json;
 
   return "";  // success
@@ -307,9 +335,7 @@ const char* jlp_set_theme(const char* mode) {
       err_storage = r.err;
       return err_storage.c_str();
     }
-    lv_obj_set_style_bg_color(lv_screen_active(),
-                              lv_color_hex(jlp::theme::palette().screen),
-                              LV_PART_MAIN);
+    paint_screen();
     return "";
   }
   if (last_layout.empty()) return "";
@@ -372,8 +398,7 @@ const char* jlp_run_layout(const char* json) {
     last_layout.clear();
   }
   if (json != run_layout.c_str()) run_layout = json;
-  lv_obj_set_style_bg_color(screen, lv_color_hex(jlp::theme::palette().screen),
-                            LV_PART_MAIN);
+  paint_screen();
   return "";
 }
 
@@ -384,6 +409,7 @@ static void apply_factor(float scale) {
     lv_display_set_dpi(disp, (int32_t)std::lround(LV_DPI_DEF * scale));
   }
   jlp::theme::sync_lvgl_theme(true);
+  if (disp) paint_screen();
 }
 
 // Draws every layout pixel as `scale` canvas pixels: 2 on a Retina screen,
@@ -406,6 +432,44 @@ int jlp_set_scale(float scale) {
   }
   // A failed build leaves the previous tree up, drawn at the old scale.
   if (!built) apply_factor(before);
+  if (disp) lv_obj_invalidate(lv_screen_active());
+  return built ? 1 : 0;
+}
+
+// Leaves out the screen behind the layout, so the page shows through
+// wherever no widget draws: a chart tile over the chart. The canvas then
+// carries 32-bit pixels with alpha. Takes effect only before jlp_init;
+// 1 when set, 0 when the display already exists.
+EMSCRIPTEN_KEEPALIVE
+int jlp_set_see_through(int on) {
+  if (disp) return 0;
+  jlp::theme::g_see_through = on != 0;
+  return 1;
+}
+
+// Draws every widget tile as glass at `opacity` (0..255), with soft
+// shadows, whatever the layout says; -1 leaves it to the layout's
+// `theme.style`. Rebuilds the layout shown. 1 when done, 0 when out of
+// range or the layout does not build that way, which keeps the previous
+// look.
+EMSCRIPTEN_KEEPALIVE
+int jlp_set_glass(int opacity) {
+  if (opacity < -1 || opacity > 255) return 0;
+  const int before = jlp::theme::g_glass_override;
+  if (opacity == before) return 1;
+  jlp::theme::g_glass_override = opacity;
+  jlp::theme::g_glass_shadow = opacity >= 0;
+  bool built = true;
+  if (player != nullptr) {
+    built = player->rebuild().ok;
+  } else if (!last_layout.empty()) {
+    const std::string json = last_layout;
+    built = *jlp_apply_layout(json.c_str()) == '\0';
+  }
+  if (!built) {
+    jlp::theme::g_glass_override = before;
+    jlp::theme::g_glass_shadow = before >= 0;
+  }
   if (disp) lv_obj_invalidate(lv_screen_active());
   return built ? 1 : 0;
 }
