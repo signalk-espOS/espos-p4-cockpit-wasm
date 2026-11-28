@@ -93,6 +93,13 @@ lv_subject_t* SubjectRegistry::get_or_create(const std::string& path,
   return out;
 }
 
+// The page feeds a field subject under its full name
+// ("navigation.attitude#roll"), so it is a plain float subject here.
+lv_subject_t* SubjectRegistry::get_or_create_field(const std::string& path,
+                                                   const std::string& field) {
+  return get_or_create(field_key(path, field), SubjectKind::Float);
+}
+
 lv_subject_t* SubjectRegistry::lookup(const std::string& path) const {
   auto it = map_.find(path);
   if (it == map_.end()) return nullptr;
