@@ -112,6 +112,12 @@
 #define LV_FONT_MONTSERRAT_36 1
 #define LV_FONT_DEFAULT       &lv_font_montserrat_14
 
+/* TrueType text for a layout drawn above its own size (Retina, chart
+   tiles). Browser only: at scale 1 the compiled fonts above draw, as on
+   the panel. */
+#define LV_USE_TINY_TTF           1
+#define LV_TINY_TTF_FILE_SUPPORT  0
+
 /* ---- driver: SDL — emscripten will glue this to <canvas> ---- */
 #define LV_USE_SDL          1
 #define LV_SDL_INCLUDE_PATH <SDL2/SDL.h>

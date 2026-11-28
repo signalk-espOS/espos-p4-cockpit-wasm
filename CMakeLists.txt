@@ -66,11 +66,27 @@ endif()
 # checkout from before they existed still builds.
 file(GLOB FW_FONTS CONFIGURE_DEPENDS "${FW_ROOT}/fonts/*.c")
 
+# The TrueType face a scaled layout draws its text in: LVGL's Montserrat
+# Medium (SIL OFL 1.1), the face the firmware's bitmap fonts come from.
+set(TTF_SOURCE "${LVGL_ROOT}/scripts/generators/built_in_font/Montserrat-Medium.ttf")
+if(NOT EXISTS "${TTF_SOURCE}")
+  message(FATAL_ERROR "Montserrat-Medium.ttf not found at ${TTF_SOURCE}")
+endif()
+set(TTF_C "${CMAKE_BINARY_DIR}/montserrat_medium_ttf.c")
+add_custom_command(
+  OUTPUT "${TTF_C}"
+  COMMAND "${CMAKE_COMMAND}" -DINPUT=${TTF_SOURCE} -DOUTPUT=${TTF_C}
+          -DNAME=jlp_montserrat_medium_ttf -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+  DEPENDS "${TTF_SOURCE}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+  VERBATIM)
+
 add_library(jlp_widgets STATIC
   "${FW_ROOT}/widgets/widget_factory.cpp"
   "${FW_ROOT}/layout/layout_player.cpp"
   ${FW_FONTS}
-  "${CMAKE_SOURCE_DIR}/src/wasm_stubs.cpp")
+  "${CMAKE_SOURCE_DIR}/src/wasm_stubs.cpp"
+  "${CMAKE_SOURCE_DIR}/src/ttf_fonts.cpp"
+  "${TTF_C}")
 target_include_directories(jlp_widgets PUBLIC
   # Shim dir first: satisfies notifications_registry.h's vestigial
   # freertos/*.h includes (it uses no FreeRTOS types in the header; the
@@ -109,7 +125,7 @@ target_link_options(jlp_wasm PRIVATE
   "-sINITIAL_MEMORY=33554432"
   "-sALLOW_MEMORY_GROWTH=1"
   "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','HEAPU8','UTF8ToString','stringToUTF8','lengthBytesUTF8','allocateUTF8']"
-  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_widget_catalog','_malloc','_free']"
+  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_set_scale','_jlp_widget_catalog','_malloc','_free']"
   "-sNO_EXIT_RUNTIME=1"
   "-sINVOKE_RUN=0"
   "-sMODULARIZE=1"

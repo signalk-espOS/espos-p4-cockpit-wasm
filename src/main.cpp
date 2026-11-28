@@ -50,6 +50,9 @@
 #include "widgets/widget_factory.h"
 #include "widgets/widget_catalog.h"
 #include "layout/layout_player.h"
+#include "scale.h"
+#include "theme.h"
+#include "ttf_fonts.h"
 
 static lv_display_t* disp = nullptr;
 static lv_obj_t*     current_root = nullptr;
@@ -102,13 +105,20 @@ static EM_BOOL frame(double t, void*) {
   return EM_TRUE;
 }
 
+// LVGL's SDL driver gives the display a buffer of exactly stride x height
+// bytes, while the renderer asks for that size rounded up to
+// LV_DRAW_BUF_ALIGN. With RGB565, an odd width and an odd height make the
+// two differ, the frame cannot be drawn and LVGL's assert spins forever.
+// One more column keeps the buffer whole; it is drawn like the rest.
+static int drawable_width(int w, int h) { return (w & 1) && (h & 1) ? w + 1 : w; }
+
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
 int jlp_init(int w, int h) {
   if (disp) return 0;  // idempotent
   lv_init();
-  disp = lv_sdl_window_create(w, h);
+  disp = lv_sdl_window_create(drawable_width(w, h), h);
   if (!disp) return -1;
   // Stop SDL from intercepting keyboard + mouse on the page. Each
   // SDL_EventState(..., SDL_DISABLE) call removes the corresponding
@@ -125,6 +135,9 @@ int jlp_init(int w, int h) {
   SDL_EventState(SDL_MOUSEBUTTONDOWN, SDL_DISABLE);
   SDL_EventState(SDL_MOUSEBUTTONUP,   SDL_DISABLE);
   SDL_EventState(SDL_MOUSEWHEEL,      SDL_DISABLE);
+  jlp_ttf_install();
+  // A scale set before the display existed.
+  lv_display_set_dpi(disp, (int32_t)std::lround(LV_DPI_DEF * jlp::scale::g_factor));
   // Before any LayoutPlayer: it watches presses on the first input device.
   pointer = lv_indev_create();
   lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
@@ -161,6 +174,7 @@ EMSCRIPTEN_KEEPALIVE
 int jlp_resize(int w, int h) {
   if (!disp) return -1;
   if (w <= 0 || h <= 0) return -2;
+  w = drawable_width(w, h);
   if (lv_display_get_horizontal_resolution(disp) == w &&
       lv_display_get_vertical_resolution(disp) == h) {
     return 0;
@@ -208,7 +222,7 @@ const char* jlp_apply_layout(const char* json) {
   lv_obj_t* staging = lv_obj_create(screen);
   // status_overlay defaults to true on the panel (layout_manager.cpp).
   const bool strip = doc["status_overlay"] | true;
-  const int top = strip ? kStatusStripHeight : 0;
+  const int top = strip ? jlp::px(kStatusStripHeight) : 0;
   lv_obj_set_size(staging, lv_pct(100), lv_display_get_vertical_resolution(disp) - top);
   lv_obj_set_pos(staging, 0, top);
   lv_obj_set_style_bg_opa(staging, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -333,7 +347,7 @@ const char* jlp_run_layout(const char* json) {
     // so a layout's y means the same here; the page draws no strip.
     player->init(run_parent, [](JsonObjectConst doc, bool) {
       const bool strip = doc["status_overlay"] | true;
-      const int top = strip ? kStatusStripHeight : 0;
+      const int top = strip ? jlp::px(kStatusStripHeight) : 0;
       run_top = top;
       lv_obj_set_pos(run_parent, 0, top);
       lv_obj_set_size(run_parent, lv_pct(100),
@@ -361,6 +375,39 @@ const char* jlp_run_layout(const char* json) {
   lv_obj_set_style_bg_color(screen, lv_color_hex(jlp::theme::palette().screen),
                             LV_PART_MAIN);
   return "";
+}
+
+static void apply_factor(float scale) {
+  jlp::scale::g_factor = scale;
+  // LVGL's own theme sizes its paddings by the display's DPI (LV_DPX).
+  if (disp) {
+    lv_display_set_dpi(disp, (int32_t)std::lround(LV_DPI_DEF * scale));
+  }
+  jlp::theme::sync_lvgl_theme(true);
+}
+
+// Draws every layout pixel as `scale` canvas pixels: 2 on a Retina screen,
+// or what a chart tile needs to fill its frame at the screen's density.
+// The page sizes the canvas (jlp_resize) to the layout times the scale.
+// Rebuilds the layout shown. 1 when done; 0 for a scale out of range or a
+// layout that does not build at it, which keeps the previous scale.
+EMSCRIPTEN_KEEPALIVE
+int jlp_set_scale(float scale) {
+  if (!(scale >= 0.25f && scale <= 8.0f)) return 0;
+  const float before = jlp::scale::g_factor;
+  if (scale == before) return 1;
+  apply_factor(scale);
+  bool built = true;
+  if (player != nullptr) {
+    built = player->rebuild().ok;
+  } else if (!last_layout.empty()) {
+    const std::string json = last_layout;
+    built = *jlp_apply_layout(json.c_str()) == '\0';
+  }
+  // A failed build leaves the previous tree up, drawn at the old scale.
+  if (!built) apply_factor(before);
+  if (disp) lv_obj_invalidate(lv_screen_active());
+  return built ? 1 : 0;
 }
 
 // A display that only shows values: touch still changes the screen, but
