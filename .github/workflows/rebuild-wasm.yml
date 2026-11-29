@@ -58,9 +58,13 @@ run-name: >-
 # One build per pull request and one per branch, the newest winning: a
 # superseded bundle must never be committed after a newer one. An edit of the
 # title alone builds again too: a run whose jobs were skipped would count as
-# passing checks.
+# passing checks. A manual trial against another firmware publishes nothing on
+# main, so it gets a group of its own and cannot cancel a rebuild that would.
 concurrency:
-  group: rebuild-wasm-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    rebuild-wasm-${{ github.event.pull_request.number || github.ref }}${{
+    ((inputs.firmware_repo != '' && inputs.firmware_repo != 'dirkwa/espos-p4-cockpit') ||
+     (inputs.firmware_ref != '' && inputs.firmware_ref != 'main')) && '-trial' || '' }}
   cancel-in-progress: true
 
 # Read-only by default; only the jobs that write widen it.
@@ -288,9 +292,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The branch tip, not the run's commit, so the push is a fast-forward;
+      # the full history, so the build inputs can be compared with the run's
+      # commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -307,6 +315,14 @@ jobs:
           FIRMWARE_SHA: ${{ needs.build.outputs.firmware_sha }}
           BRANCH: ${{ github.ref_name }}
         run: |
+          # A re-run keeps its original commit, so the branch may carry newer
+          # build inputs than the bundle was built from. Such a bundle must not
+          # replace the one built from them; a docs change in between is fine.
+          inputs_match() { git diff --quiet "$GITHUB_SHA" HEAD -- src cmake CMakeLists.txt; }
+          if ! inputs_match; then
+            echo "$BRANCH has newer build inputs than $GITHUB_SHA; not publishing this bundle." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add public/jlp_wasm.js public/jlp_wasm.wasm
@@ -323,8 +339,24 @@ jobs:
             git push origin "HEAD:refs/heads/$BRANCH" && break
             [ "$attempt" = 3 ] && exit 1
             git pull --rebase origin "$BRANCH"
+            if ! inputs_match; then
+              echo "$BRANCH moved to newer build inputs meanwhile; not publishing this bundle." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           done
           echo "Committed a new bundle built from ${FIRMWARE_REPO}@${FIRMWARE_SHA}." >> "$GITHUB_STEP_SUMMARY"
+
+  # Names the firmware commit a successful rebuild of main was built from, in
+  # the job's name, where bundle-current.yml reads it back through the API.
+  # Also when the bundle came out unchanged, which commits nothing.
+  record:
+    name: built from firmware ${{ needs.build.outputs.firmware_sha }}
+    needs: [firmware, build, publish]
+    if: needs.publish.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Built from firmware ${{ needs.build.outputs.firmware_sha }}."
 
   # A rebuild of main that fails is otherwise only a red run nobody opens.
   # It keeps one issue open while main does not build, and closes it on the

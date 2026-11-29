@@ -20,7 +20,8 @@ env:
 jobs:
   rerun:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Long enough to wait out a pull request's build in progress.
+    timeout-minutes: 60
     permissions:
       actions: write
       pull-requests: read
@@ -40,13 +41,19 @@ jobs:
               echo "#$pr still waits for $FIRMWARE#$needs."
               continue
             fi
-            # The newest run that finished; a cancelled one was superseded.
-            run=$(gh run list --workflow rebuild-wasm.yml --event pull_request --commit "$sha" \
-                    --json databaseId,conclusion --limit 10 \
-                  | jq -r '[.[] | select(.conclusion == "failure" or .conclusion == "success")][0]
-                           | select(.conclusion == "failure") | .databaseId')
-            if [ -n "$run" ]; then
-              echo "Re-running run $run of #$pr."
-              gh run rerun "$run" || echo "::warning::could not re-run run $run of #$pr"
+            # The newest run that is not cancelled (a cancelled one was
+            # superseded). One still building may yet fail on the firmware that
+            # just merged, so wait for it rather than skip it.
+            for _ in $(seq 50); do
+              run=$(gh run list --workflow rebuild-wasm.yml --event pull_request --commit "$sha" \
+                      --json databaseId,status,conclusion --limit 10 \
+                    | jq -c '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] // empty')
+              [ -n "$run" ] && [ "$(jq -r .status <<< "$run")" != completed ] || break
+              sleep 60
+            done
+            if [ -n "$run" ] && [ "$(jq -r .conclusion <<< "$run")" = failure ]; then
+              id=$(jq -r .databaseId <<< "$run")
+              echo "Re-running run $id of #$pr."
+              gh run rerun "$id" || echo "::warning::could not re-run run $id of #$pr"
             fi
           done

@@ -9,9 +9,10 @@ name: Bundle current
 # and on every firmware change, but the release PR can be opened, and merged,
 # while that rebuild still runs. The "bundle is current" check on the release
 # PR stays yellow while a rebuild of main is queued or running, red when the
-# last one failed, and green once main's bundle was built after main's last
-# change to the build inputs and after firmware main's last commit. When a
-# rebuild is missing (a dispatch that never arrived) it starts one.
+# last one failed, and green once main's bundle was built from main's current
+# build inputs and from firmware main's current commit, which rebuild-wasm.yml
+# names in its "built from firmware <sha>" job. When a rebuild is missing (a
+# dispatch that never arrived) it starts one.
 #
 # The check is re-run whenever main moves or a rebuild of main finishes, so a
 # green check cannot outlive the state it was green for.
@@ -76,13 +77,14 @@ jobs:
               exit 1
             else
               built=$(jq -r .head_sha <<< "$last")
-              started=$(jq -r .run_started_at <<< "$last")
               head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
               changed=$(gh api "repos/$GH_REPO/compare/$built...$head" --jq '.files[].filename' | grep -E "$inputs" || true)
               [ -n "$changed" ] && stale="main changed the build inputs after $built: $(tr '\n' ' ' <<< "$changed")"
-              # ISO 8601 in UTC compares as text.
-              fw_date=$(gh api "repos/$FIRMWARE/commits/main" --jq .commit.committer.date)
-              [[ "$fw_date" > "$started" ]] && stale="${stale:+$stale; }firmware main moved at $fw_date, after the last rebuild started at $started"
+              fw_built=$(gh api "repos/$GH_REPO/actions/runs/$(jq -r .id <<< "$last")/jobs" \
+                --jq '.jobs[].name | capture("^built from firmware (?<sha>[0-9a-f]{40})$").sha' | head -n1)
+              fw_main=$(gh api "repos/$FIRMWARE/commits/main" --jq .sha)
+              [ "$fw_built" = "$fw_main" ] \
+                || stale="${stale:+$stale; }firmware main is at $fw_main, the bundle was built from ${fw_built:-an unrecorded commit}"
             fi
             if [ -z "$stale" ]; then
               echo "The bundle on main is current (rebuild $(jq -r .html_url <<< "$last"))." >> "$GITHUB_STEP_SUMMARY"
