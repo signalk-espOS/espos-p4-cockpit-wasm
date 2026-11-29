@@ -64,7 +64,7 @@ concurrency:
   group: >-
     rebuild-wasm-${{ github.event.pull_request.number || github.ref }}${{
     ((inputs.firmware_repo != '' && inputs.firmware_repo != 'dirkwa/espos-p4-cockpit') ||
-     (inputs.firmware_ref != '' && inputs.firmware_ref != 'main')) && '-trial' || '' }}
+    (inputs.firmware_ref != '' && inputs.firmware_ref != 'main')) && '-trial' || '' }}
   cancel-in-progress: true
 
 # Read-only by default; only the jobs that write widen it.
