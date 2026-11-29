@@ -78,7 +78,10 @@ jobs:
             else
               built=$(jq -r .head_sha <<< "$last")
               head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-              changed=$(gh api "repos/$GH_REPO/compare/$built...$head" --jq '.files[].filename' | grep -E "$inputs" || true)
+              # A failed API call must fail the check, not read as "nothing
+              # changed"; only grep's no-match is expected.
+              files=$(gh api "repos/$GH_REPO/compare/$built...$head" --jq '.files[].filename')
+              changed=$(grep -E "$inputs" <<< "$files" || true)
               [ -n "$changed" ] && stale="main changed the build inputs after $built: $(tr '\n' ' ' <<< "$changed")"
               fw_built=$(gh api "repos/$GH_REPO/actions/runs/$(jq -r .id <<< "$last")/jobs" \
                 --jq '.jobs[].name | capture("^built from firmware (?<sha>[0-9a-f]{40})$").sha' | head -n1)
