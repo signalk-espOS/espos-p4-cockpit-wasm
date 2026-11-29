@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 (2026-11-29)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat: sharp text, see-through canvas and glass by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/40
+* feat: build the firmware's widget families by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/38
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.4.0...v1.5.0
+
 ## 1.4.0 (2026-11-27)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
