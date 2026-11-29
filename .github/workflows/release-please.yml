@@ -13,9 +13,15 @@
 #
 # rebuild-wasm.yml commits a fresh bundle straight to main with the workflow
 # token, and GitHub starts no workflow for a push made with that token. A
-# successful manual rebuild on main therefore reaches this workflow through
-# workflow_run, and the gate counts the rebuild commit as releasable: a new
-# bundle is exactly what the designer's users get.
+# successful rebuild on main -- after a push, a firmware change or by hand --
+# therefore reaches this workflow through workflow_run, and the gate counts
+# the rebuild commit as releasable: a new bundle is exactly what the
+# designer's users get. bundle-current.yml holds the release PR until that
+# rebuild is done.
+#
+# Once a release has its bundle attached, notify-consumers asks the designer
+# and the browser HMI to move their copy-wasm.sh pin to it (their
+# track-wasm.yml opens the pull request).
 name: release-please
 
 on:
@@ -50,7 +56,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'workflow_dispatch' &&
+       github.event.workflow_run.event != 'pull_request' &&
        github.event.workflow_run.head_branch == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -198,3 +204,44 @@ jobs:
           test -s public/jlp_wasm.js
           test -s public/jlp_wasm.wasm
           gh release upload "$TAG" public/jlp_wasm.js public/jlp_wasm.wasm --clobber --repo "$GITHUB_REPOSITORY"
+
+  # The designer and the browser HMI pin the bundle by commit in their
+  # copy-wasm.sh. Each has a track-wasm.yml that opens a pull request moving
+  # the pin to the latest release, daily and on this dispatch; the dispatch
+  # only makes it minutes instead of up to a day. So this job only warns.
+  notify-consumers:
+    needs: [release, attach-bundle]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      APP_CONFIGURED: ${{ secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+    steps:
+      # The signalk-espos-bot App, with a token for the two consumers alone.
+      # A repository_dispatch needs contents: write on the receiving side.
+      - name: Get a token for the consumers
+        id: token
+        if: env.APP_CONFIGURED == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23liXbDO1OUUwlQoNc
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: signalk-espOS
+          repositories: signalk-espos-hmi-designer,signalk-espos-hmi
+          permission-contents: write
+
+      - name: Ask them to move their pin
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::no token for the designer and the HMI; their daily track-wasm run picks $TAG up instead"
+            exit 0
+          fi
+          for repo in signalk-espOS/signalk-espos-hmi-designer signalk-espOS/signalk-espos-hmi; do
+            jq -n --arg tag "$TAG" '{event_type: "wasm-released", client_payload: {tag: $tag}}' \
+              | gh api -X POST "repos/$repo/dispatches" --input - \
+              || echo "::warning::$repo refused the dispatch; its daily track-wasm run picks $TAG up instead"
+          done

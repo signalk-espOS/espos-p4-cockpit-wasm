@@ -1,0 +1,127 @@
+name: Bundle current
+
+# A release ships the committed bundle, so the release PR must not be merged
+# while main's bundle is older than main's source. That happened with 1.5.0:
+# the widget pull requests merged, no rebuild ran, and the release carried the
+# previous bundle.
+#
+# rebuild-wasm.yml rebuilds main on every push that touches the build inputs
+# and on every firmware change, but the release PR can be opened, and merged,
+# while that rebuild still runs. The "bundle is current" check on the release
+# PR stays yellow while a rebuild of main is queued or running, red when the
+# last one failed, and green once main's bundle was built after main's last
+# change to the build inputs and after firmware main's last commit. When a
+# rebuild is missing (a dispatch that never arrived) it starts one.
+#
+# The check is re-run whenever main moves or a rebuild of main finishes, so a
+# green check cannot outlive the state it was green for.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Rebuild WASM preview bundle]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: bundle-current-${{ github.event.pull_request.number || 'refresh' }}
+  cancel-in-progress: true
+
+env:
+  FIRMWARE: dirkwa/espos-p4-cockpit
+  # rebuild-wasm.yml's run name for a rebuild of main from firmware main.
+  REBUILD_NAME: Rebuild against dirkwa/espos-p4-cockpit@main
+
+jobs:
+  current:
+    name: bundle is current
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-latest
+    # Long enough for a full rebuild; the firmware's IDF build dominates it.
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          inputs='^(src/|cmake/|CMakeLists\.txt$|\.github/workflows/rebuild-wasm\.yml$)'
+          dispatched="" waited=0
+          while :; do
+            runs=$(gh api "repos/$GH_REPO/actions/workflows/rebuild-wasm.yml/runs?branch=main&per_page=30" \
+              | jq --arg name "$REBUILD_NAME" '[.workflow_runs[] | select(.event != "pull_request" and .display_title == $name)]')
+            # A dispatched run takes a moment to be listed.
+            if [ -n "$dispatched" ] && [ "$(jq -r '.[0].id // "none"' <<< "$runs")" = "$dispatched" ] && [ "$waited" -lt 10 ]; then
+              waited=$((waited + 1))
+              sleep 15
+              continue
+            fi
+            busy=$(jq -r '[.[] | select(.status != "completed")][0].html_url // empty' <<< "$runs")
+            if [ -n "$busy" ]; then
+              echo "A rebuild of main is still running: $busy"
+              sleep 30
+              continue
+            fi
+            last=$(jq -c '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] // empty' <<< "$runs")
+            stale=""
+            if [ -z "$last" ]; then
+              stale="no rebuild of main has run yet"
+            elif [ "$(jq -r .conclusion <<< "$last")" != success ]; then
+              echo "::error::The last rebuild of main failed: $(jq -r .html_url <<< "$last"). Fix main before releasing; the open issue \"The WASM bundle does not build on main\" has the details."
+              exit 1
+            else
+              built=$(jq -r .head_sha <<< "$last")
+              started=$(jq -r .run_started_at <<< "$last")
+              head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+              changed=$(gh api "repos/$GH_REPO/compare/$built...$head" --jq '.files[].filename' | grep -E "$inputs" || true)
+              [ -n "$changed" ] && stale="main changed the build inputs after $built: $(tr '\n' ' ' <<< "$changed")"
+              # ISO 8601 in UTC compares as text.
+              fw_date=$(gh api "repos/$FIRMWARE/commits/main" --jq .commit.committer.date)
+              [[ "$fw_date" > "$started" ]] && stale="${stale:+$stale; }firmware main moved at $fw_date, after the last rebuild started at $started"
+            fi
+            if [ -z "$stale" ]; then
+              echo "The bundle on main is current (rebuild $(jq -r .html_url <<< "$last"))." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # A rebuild the push trigger or the firmware's dispatch missed.
+            if [ -z "$dispatched" ]; then
+              echo "Stale: $stale. Starting a rebuild of main."
+              dispatched=$(jq -r '.[0].id // "none"' <<< "$runs")
+              gh workflow run rebuild-wasm.yml --ref main
+              continue
+            fi
+            echo "::error::The bundle on main is still stale after a rebuild: $stale"
+            exit 1
+          done
+
+  # Main moved or a rebuild finished: run the release PR's check again.
+  refresh:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          sha=$(gh pr list --state open --base main --head release-please--branches--main \
+                  --json headRefOid --jq '.[0].headRefOid // empty')
+          if [ -z "$sha" ]; then
+            echo "No open release PR."
+            exit 0
+          fi
+          run=$(gh run list --workflow bundle-current.yml --event pull_request --commit "$sha" \
+                  --json databaseId,status --limit 1 --jq '.[0] | select(.status == "completed") | .databaseId')
+          if [ -n "$run" ]; then
+            gh run rerun "$run" || echo "::warning::could not re-run the release PR's check ($run)"
+          else
+            echo "The release PR's check is running or has not started; it reads the new state itself."
+          fi

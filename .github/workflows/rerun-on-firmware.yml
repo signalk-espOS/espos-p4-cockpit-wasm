@@ -1,0 +1,52 @@
+name: Re-run pull requests on a firmware change
+
+# A pull request here can be red only because the firmware change it needs is
+# not on the firmware's main yet, whether its description names that change
+# with a Needs: line (rebuild-wasm.yml) or not. The firmware's notify-wasm.yml
+# sends cockpit-updated after each push to its main, and this re-runs the
+# failed rebuild-wasm runs of the open pull requests that could now pass:
+# those naming no firmware pull request, and those whose firmware pull
+# request is merged now. A workflow of its own, so a rebuild of main that a
+# newer push cancels cannot take the re-runs with it.
+on:
+  repository_dispatch:
+    types: [cockpit-updated]
+
+permissions: {}
+
+env:
+  FIRMWARE: dirkwa/espos-p4-cockpit
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh pr list --state open --base main --json number,headRefOid,body --limit 100 > prs.json
+          for row in $(jq -r '.[] | @base64' prs.json); do
+            pr=$(base64 -d <<< "$row" | jq -r .number)
+            sha=$(base64 -d <<< "$row" | jq -r .headRefOid)
+            needs=$(base64 -d <<< "$row" | jq -r '.body // ""' | tr -d '\r' \
+              | sed -nE 's#^[[:space:]]*Needs:[[:space:]]*(dirkwa|signalk-espOS)/espos-p4-cockpit\#([0-9]+)[[:space:]]*$#\2#ip' \
+              | head -n1)
+            if [ -n "$needs" ] && [ "$(gh api "repos/$FIRMWARE/pulls/$needs" --jq .merged)" != true ]; then
+              echo "#$pr still waits for $FIRMWARE#$needs."
+              continue
+            fi
+            # The newest run that finished; a cancelled one was superseded.
+            run=$(gh run list --workflow rebuild-wasm.yml --event pull_request --commit "$sha" \
+                    --json databaseId,conclusion --limit 10 \
+                  | jq -r '[.[] | select(.conclusion == "failure" or .conclusion == "success")][0]
+                           | select(.conclusion == "failure") | .databaseId')
+            if [ -n "$run" ]; then
+              echo "Re-running run $run of #$pr."
+              gh run rerun "$run" || echo "::warning::could not re-run run $run of #$pr"
+            fi
+          done
