@@ -10,9 +10,11 @@ name: Bundle current
 # while that rebuild still runs. The "bundle is current" check on the release
 # PR stays yellow while a rebuild of main is queued or running, red when the
 # last one failed, and green once main's bundle was built from main's current
-# build inputs and from firmware main's current commit, which rebuild-wasm.yml
-# names in its "built from firmware <sha>" job. When a rebuild is missing (a
-# dispatch that never arrived) it starts one.
+# build inputs and from firmware main's current commit, and main's committed
+# bundle is the one that rebuild built. rebuild-wasm.yml names the firmware
+# commit and the bundle's hash in its "built from firmware <sha> bundle
+# <hash>" job. When a rebuild is missing (a dispatch that never arrived) it
+# starts one.
 #
 # The check is re-run whenever main moves or a rebuild of main finishes, so a
 # green check cannot outlive the state it was green for.
@@ -83,11 +85,22 @@ jobs:
               files=$(gh api "repos/$GH_REPO/compare/$built...$head" --jq '.files[].filename')
               changed=$(grep -E "$inputs" <<< "$files" || true)
               [ -n "$changed" ] && stale="main changed the build inputs after $built: $(tr '\n' ' ' <<< "$changed")"
-              fw_built=$(gh api "repos/$GH_REPO/actions/runs/$(jq -r .id <<< "$last")/jobs" \
-                --jq '.jobs[].name | capture("^built from firmware (?<sha>[0-9a-f]{40})$").sha' | head -n1)
+              record=$(gh api "repos/$GH_REPO/actions/runs/$(jq -r .id <<< "$last")/jobs" \
+                | jq -c '.jobs[].name | capture("^built from firmware (?<fw>[0-9a-f]{40}) bundle (?<hash>[0-9a-f]{64})$")' | head -n1)
+              fw_built=$(jq -r '.fw // empty' <<< "${record:-null}")
+              hash_built=$(jq -r '.hash // empty' <<< "${record:-null}")
               fw_main=$(gh api "repos/$FIRMWARE/commits/main" --jq .sha)
               [ "$fw_built" = "$fw_main" ] \
                 || stale="${stale:+$stale; }firmware main is at $fw_main, the bundle was built from ${fw_built:-an unrecorded commit}"
+              # The committed bundle itself, not only its inputs: a bundle
+              # from anywhere else (a trial run's branch merged into main)
+              # does not match what the rebuild built.
+              for f in jlp_wasm.js jlp_wasm.wasm; do
+                gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/public/$f?ref=$head" > "$f"
+              done
+              hash_main=$(cat jlp_wasm.js jlp_wasm.wasm | sha256sum | cut -c1-64)
+              [ "$hash_built" = "$hash_main" ] \
+                || stale="${stale:+$stale; }main's committed bundle ($hash_main) is not the one the rebuild built (${hash_built:-unrecorded})"
             fi
             if [ -z "$stale" ]; then
               echo "The bundle on main is current (rebuild $(jq -r .html_url <<< "$last"))." >> "$GITHUB_STEP_SUMMARY"

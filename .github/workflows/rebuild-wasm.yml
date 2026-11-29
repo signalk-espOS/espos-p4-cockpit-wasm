@@ -151,6 +151,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       firmware_sha: ${{ steps.fw.outputs.sha }}
+      bundle_hash: ${{ steps.verify.outputs.hash }}
     steps:
       - name: Checkout this repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -206,12 +207,15 @@ jobs:
           emcmake cmake -B build -S . -DFW_CHECKOUT="${{ github.workspace }}/firmware"
           cmake --build build -j"$(nproc)"
 
+      # bundle-current.yml hashes main's committed bundle the same way.
       - name: Verify build output
+        id: verify
         working-directory: wasm
         run: |
           test -s public/jlp_wasm.js
           test -s public/jlp_wasm.wasm
           ls -l public/jlp_wasm.js public/jlp_wasm.wasm
+          echo "hash=$(cat public/jlp_wasm.js public/jlp_wasm.wasm | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
 
       # The usual cause of a red pull request here is a firmware change that
       # is not on main yet; say how to declare it rather than leave only the
@@ -346,17 +350,19 @@ jobs:
           done
           echo "Committed a new bundle built from ${FIRMWARE_REPO}@${FIRMWARE_SHA}." >> "$GITHUB_STEP_SUMMARY"
 
-  # Names the firmware commit a successful rebuild of main was built from, in
-  # the job's name, where bundle-current.yml reads it back through the API.
-  # Also when the bundle came out unchanged, which commits nothing.
+  # Names the firmware commit a successful rebuild of main was built from,
+  # and the hash of the bundle it built, in the job's name, where
+  # bundle-current.yml reads both back through the API and checks main's
+  # committed bundle against the hash. Also when the bundle came out
+  # unchanged, which commits nothing.
   record:
-    name: built from firmware ${{ needs.build.outputs.firmware_sha }}
+    name: built from firmware ${{ needs.build.outputs.firmware_sha }} bundle ${{ needs.build.outputs.bundle_hash }}
     needs: [firmware, build, publish]
     if: needs.publish.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "Built from firmware ${{ needs.build.outputs.firmware_sha }}."
+      - run: echo "Built from firmware ${{ needs.build.outputs.firmware_sha }}, bundle ${{ needs.build.outputs.bundle_hash }}."
 
   # A rebuild of main that fails is otherwise only a red run nobody opens.
   # It keeps one issue open while main does not build, and closes it on the
