@@ -122,6 +122,10 @@ mod._jlp_set_value_float(p, 0.73)  // 73 %
 mod._free(p)
 ```
 
+A widget that reads one member of an object-valued path (the `heel`
+widget's roll and pitch in `navigation.attitude`) takes it under
+`<path>#<field>`: `navigation.attitude#roll`, in radians like the stream.
+
 ## Dependencies
 
 The build pulls source from the firmware checkout next door:
