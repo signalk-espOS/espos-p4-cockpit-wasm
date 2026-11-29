@@ -16,8 +16,9 @@ name: Bundle current
 # <hash>" job. When a rebuild is missing (a dispatch that never arrived) it
 # starts one.
 #
-# The check is re-run whenever main moves or a rebuild of main finishes, so a
-# green check cannot outlive the state it was green for.
+# The check is re-run whenever main moves or a rebuild of main finishes, and a
+# check still running then is restarted, so a green check cannot outlive the
+# state it was green for.
 on:
   pull_request:
     branches: [main]
@@ -136,10 +137,24 @@ jobs:
             echo "No open release PR."
             exit 0
           fi
-          run=$(gh run list --workflow bundle-current.yml --event pull_request --commit "$sha" \
-                  --json databaseId,status --limit 1 --jq '.[0] | select(.status == "completed") | .databaseId')
-          if [ -n "$run" ]; then
-            gh run rerun "$run" || echo "::warning::could not re-run the release PR's check ($run)"
-          else
-            echo "The release PR's check is running or has not started; it reads the new state itself."
+          # A failed listing fails the job; only an empty one means no check.
+          latest=$(gh run list --workflow bundle-current.yml --event pull_request --commit "$sha" \
+                  --json databaseId,status --limit 1 --jq '.[0] // empty | "\(.databaseId) \(.status)"')
+          run="" status=""
+          [ -z "$latest" ] || read -r run status <<< "$latest"
+          if [ -z "${run:-}" ] || [ "$status" = queued ] || [ "$status" = waiting ] || [ "$status" = pending ]; then
+            echo "The release PR's check has not started; it reads main when it does."
+            exit 0
           fi
+          # A running check may already have read main's old head, so a green
+          # result could be for the state before this push: stop it and start
+          # it again rather than wait for it.
+          if [ "$status" != completed ]; then
+            echo "Restarting the release PR's running check ($run)."
+            gh run cancel "$run" || true
+            for _ in $(seq 24); do
+              [ "$(gh run view "$run" --json status --jq .status)" = completed ] && break
+              sleep 10
+            done
+          fi
+          gh run rerun "$run" || echo "::warning::could not re-run the release PR's check ($run)"

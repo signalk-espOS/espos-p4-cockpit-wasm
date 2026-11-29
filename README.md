@@ -182,9 +182,9 @@ is automatic; a person only merges:
    main", which closes itself on the next success.
 3. **Release**: the rebuild refreshes the release PR. Its *bundle is
    current* check stays yellow while a rebuild of main runs, starts one
-   when main's bundle is older than main's source or firmware main, and
-   is re-run whenever main moves, so a release never ships a stale
-   bundle.
+   when main's bundle is older than main's source or firmware main or is
+   not the one the last rebuild built, and is restarted whenever main
+   moves, so a release never ships a stale bundle.
 4. **Consumers**: once the release has its bundle attached,
    `signalk-espos-hmi-designer` and `signalk-espos-hmi` are asked to move
    the pin in their `scripts/copy-wasm.sh`; their `track-wasm.yml` opens
