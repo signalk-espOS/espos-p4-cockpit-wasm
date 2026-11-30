@@ -24,6 +24,11 @@ device) is the fallback when a panel happens to be connected.
   pick it; rebuilds the last layout). Disables SDL's
   global keyboard / mouse capture so the canvas doesn't fight the
   designer page for input.
+- `src/wasm_chart.cpp` — the `chart` widget's tiles and AIS targets,
+  handed in by the page (`jlp_map_tile`, `jlp_map_tile_failed`,
+  `jlp_map_targets`; asked for through `Module.jlpTile` and
+  `Module.jlpTargets`). Linked into the executable so it replaces the
+  widget's weak defaults.
 - `src/wasm_stubs.cpp` — in-process implementations of the firmware's
   `SubjectRegistry`, `ZoneRegistry`, `NotificationsRegistry`,
   `net/sk_put.h`. Identical interfaces, no espOS / SignalK
@@ -78,6 +83,35 @@ mod._jlp_set_value_string(pathPtr, textPtr)  // string values, e.g. steering.aut
 mod._jlp_set_value_null(pathPtr)  // the server set it to null: a bool reads false, a string empty
 mod.UTF8ToString(mod._jlp_widget_catalog())  // the firmware's /hello widgets;
                                              // drop the kinds a page cannot feed
+```
+
+The `chart` widget draws tiles and AIS targets from the
+signalk-espos-charts plugin, which the page fetches for it. Without
+these callbacks (the designer's preview) a chart shows the own vessel on
+a plain background:
+
+```js
+const mod = await createJlpWasm({
+  canvas,
+  // Asked once per missing tile; theme is day, dark or night.
+  jlpTile: async (chart, theme, z, x, y) => {
+    const url = `/plugins/signalk-espos-charts/tiles/${chart}/${theme}/${z}/${x}/${y}`
+    const res = await fetch(url)
+    if (!res.ok) {                         // 503 busy: soon, else in a minute
+      return call(mod._jlp_map_tile_failed, chart, theme, z, x, y,
+                  res.status === 503 || res.status === 429 ? 5000 : 60000)
+    }
+    const raw = new Uint8Array(await new Response(
+      res.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
+    // 131072 bytes of RGB565 LE: copy into the heap and call
+    // mod._jlp_map_tile(chartPtr, themePtr, z, x, y, pxPtr, raw.length)
+  },
+  // The AIS range in metres a chart wants, 0 when none does. Poll
+  // /plugins/signalk-espos-charts/targets?range=<m> every 2 s while it is
+  // above 0 and pass each reply (or "" to drop the targets) to
+  // mod._jlp_map_targets(jsonPtr).
+  jlpTargets: (rangeM) => { /* start, retarget or stop the poll */ },
+})
 ```
 
 Pages start below the panel's 28 px status strip when the layout keeps
