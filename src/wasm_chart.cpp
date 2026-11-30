@@ -37,13 +37,26 @@
 // the function itself has been there since 9.1.
 extern "C" void lv_image_cache_drop(const void* src);
 
+// A callback that throws or rejects settles the tile as failed, so it is
+// asked for again later instead of staying pending for good; one that has
+// already settled it is not touched (jlp_map_tile_failed ignores it).
 EM_JS(void, jlp_emit_tile, (const char* chart, const char* theme, int z,
                             int x, int y), {
   if (typeof Module.jlpTile !== "function") return;
   const c = UTF8ToString(chart);
   const t = UTF8ToString(theme);
+  const fail = (e) => {
+    console.error("jlpTile", e);
+    Module.ccall("jlp_map_tile_failed", null,
+                 ["string", "string", "number", "number", "number", "number"],
+                 [c, t, z, x, y, 5000]);
+  };
   setTimeout(() => {
-    try { Module.jlpTile(c, t, z, x, y); } catch (e) { console.error("jlpTile", e); }
+    try {
+      Promise.resolve(Module.jlpTile(c, t, z, x, y)).catch(fail);
+    } catch (e) {
+      fail(e);
+    }
   }, 0);
 });
 
@@ -66,6 +79,8 @@ constexpr size_t kTileBytes = kTileSize * kTileSize * 2;
 // A browser has the memory the panel lacks: about three screens of 1080p.
 constexpr size_t kCacheTiles = 96;
 constexpr int kMaxTargets = 40;
+constexpr size_t kMaxFailed = 256;
+constexpr int kRetryBadMs = 60000;
 
 struct Slot {
   std::unique_ptr<uint8_t[]> px;
@@ -100,6 +115,26 @@ std::string key_of(const char* chart, const char* theme, int z, long x,
   char buf[96];
   snprintf(buf, sizeof buf, "%s/%s/%d/%ld/%ld", chart, theme, z, x, y);
   return buf;
+}
+
+void mark_failed(const std::string& key, double until) {
+  if (g_failed.size() >= kMaxFailed) {
+    const double now = emscripten_get_now();
+    for (auto it = g_failed.begin(); it != g_failed.end();) {
+      it = it->second <= now ? g_failed.erase(it) : std::next(it);
+    }
+  }
+  // Still full of live waits: give up the one closest to its end, which is
+  // asked for again at most that much early. A screen shows a few dozen
+  // tiles, so this needs hundreds of failing ones at once.
+  if (g_failed.size() >= kMaxFailed) {
+    auto soonest = g_failed.begin();
+    for (auto it = g_failed.begin(); it != g_failed.end(); ++it) {
+      if (it->second < soonest->second) soonest = it;
+    }
+    g_failed.erase(soonest);
+  }
+  g_failed[key] = until;
 }
 
 void evict_one() {
@@ -184,7 +219,10 @@ int jlp_map_tile(const char* chart, const char* theme, int z, int x, int y,
                  const uint8_t* px, int len) {
   const std::string key = key_of(chart, theme, z, x, y);
   g_pending.erase(key);
-  if (!px || len != (int)kTileBytes) return -1;
+  if (!px || len != (int)kTileBytes) {
+    mark_failed(key, emscripten_get_now() + kRetryBadMs);
+    return -1;
+  }
   auto existing = g_cache.find(key);
   if (existing != g_cache.end()) {
     lv_image_cache_drop(&existing->second.dsc);
@@ -206,14 +244,15 @@ int jlp_map_tile(const char* chart, const char* theme, int z, int x, int y,
   return 0;
 }
 
-// The tile could not be had: asked for again after `retry_ms`.
+// The tile could not be had: asked for again after `retry_ms`. A tile
+// that is not pending any more (delivered, or already failed) is left as
+// it is.
 EMSCRIPTEN_KEEPALIVE
 void jlp_map_tile_failed(const char* chart, const char* theme, int z, int x,
                          int y, int retry_ms) {
   const std::string key = key_of(chart, theme, z, x, y);
-  g_pending.erase(key);
-  if (g_failed.size() >= 256) g_failed.erase(g_failed.begin());
-  g_failed[key] = emscripten_get_now() + std::max(retry_ms, 1000);
+  if (!g_pending.erase(key)) return;
+  mark_failed(key, emscripten_get_now() + std::max(retry_ms, 1000));
 }
 
 // The plugin's /targets reply as it came, or "" to drop the targets.

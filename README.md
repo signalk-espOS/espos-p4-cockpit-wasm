@@ -94,17 +94,25 @@ a plain background:
 const mod = await createJlpWasm({
   canvas,
   // Asked once per missing tile; theme is day, dark or night.
+  // A throw or a rejected promise counts as a failure, retried in 5 s.
   jlpTile: async (chart, theme, z, x, y) => {
-    const url = `/plugins/signalk-espos-charts/tiles/${chart}/${theme}/${z}/${x}/${y}`
-    const res = await fetch(url)
-    if (!res.ok) {                         // 503 busy: soon, else in a minute
-      return call(mod._jlp_map_tile_failed, chart, theme, z, x, y,
-                  res.status === 503 || res.status === 429 ? 5000 : 60000)
+    const failed = (retryMs) =>
+      mod.ccall('jlp_map_tile_failed', null,
+                ['string', 'string', 'number', 'number', 'number', 'number'],
+                [chart, theme, z, x, y, retryMs])
+    try {
+      const url = `/plugins/signalk-espos-charts/tiles/${chart}/${theme}/${z}/${x}/${y}`
+      const res = await fetch(url)
+      if (!res.ok) {                       // 503 busy: soon, else in a minute
+        return failed(res.status === 503 || res.status === 429 ? 5000 : 60000)
+      }
+      const raw = new Uint8Array(await new Response(
+        res.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
+      // 131072 bytes of RGB565 LE: copy into the heap and call
+      // mod._jlp_map_tile(chartPtr, themePtr, z, x, y, pxPtr, raw.length)
+    } catch (e) {
+      failed(5000)                         // network or inflate error
     }
-    const raw = new Uint8Array(await new Response(
-      res.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
-    // 131072 bytes of RGB565 LE: copy into the heap and call
-    // mod._jlp_map_tile(chartPtr, themePtr, z, x, y, pxPtr, raw.length)
   },
   // The AIS range in metres a chart wants, 0 when none does. Poll
   // /plugins/signalk-espos-charts/targets?range=<m> every 2 s while it is
