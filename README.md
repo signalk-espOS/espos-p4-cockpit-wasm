@@ -168,12 +168,52 @@ in lockstep manually:
 
 Pixel-perfect parity depends on both.
 
+## How a change travels
+
+The bundle sits between the firmware and two consumers, and each step
+is automatic; a person only merges:
+
+1. **Firmware** (`dirkwa/espos-p4-cockpit`): every push to its main sends
+   `cockpit-updated` here (its `notify-wasm.yml`).
+2. **This repo**: `rebuild-wasm.yml` rebuilds the bundle against firmware
+   main on that dispatch and on every push to main that touches `src/`,
+   `cmake/` or `CMakeLists.txt`, and commits it when it changed. A failed
+   rebuild of main opens the issue "The WASM bundle does not build on
+   main", which closes itself on the next success.
+3. **Release**: the rebuild refreshes the release PR. Its *bundle is
+   current* check stays yellow while a rebuild of main runs, starts one
+   when main's bundle is older than main's source or firmware main or is
+   not the one the last rebuild built, and is restarted whenever main
+   moves, so a release never ships a stale bundle.
+4. **Consumers**: once the release has its bundle attached,
+   `signalk-espos-hmi-designer` and `signalk-espos-hmi` are asked to move
+   the pin in their `scripts/copy-wasm.sh`; their `track-wasm.yml` opens
+   a `build(deps): bump the renderer to wasm x.y.z` pull request (and
+   checks daily, should the request be lost).
+
+### A pull request that needs a firmware change
+
+A pull request here is built against firmware main. When it needs a
+firmware pull request that is not merged yet, say so on a line of its
+description:
+
+```text
+Needs: dirkwa/espos-p4-cockpit#248
+```
+
+The build then runs against that pull request's branch, so the shims are
+proven before either side merges, and the *waits for firmware* check
+stays red, naming the pull request it waits for. When the firmware's main
+moves, the failed runs of open pull requests are re-run
+(`rerun-on-firmware.yml`), so this one turns green on its own once the
+firmware pull request is merged. Merge the firmware first.
+
 ## Releases
 
 release-please keeps a `chore: release x.y.z` pull request open on main
 with `CHANGELOG.md` and the `version.txt` bump. It refreshes on a merged
 `feat`, `fix`, `perf`, `refactor` or `revert` pull request, a breaking
-change, a `Release-As:` footer, or a bundle the manual rebuild
+change, a `Release-As:` footer, or a bundle the rebuild
 (`rebuild-wasm.yml`) committed to main from firmware
 `dirkwa/espos-p4-cockpit@main` or `signalk-espOS/espos-p4-cockpit@main`
 (a trial build against another branch or a fork does not count). Merging it tags the release and

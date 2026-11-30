@@ -76,4 +76,13 @@ fetches the LVGL + ArduinoJson checkouts this CMakeLists points at into
   pull request, without publishing. A red build means the shims in
   `src/shim` and `src/wasm_stubs.cpp` drifted from what
   `widget_factory.cpp` now includes or calls; fix the shims, never fork
-  the firmware source. The manual `rebuild-wasm` run is what publishes.
+  the firmware source. A pull request that needs an unmerged firmware
+  pull request names it in its description (`Needs:
+  dirkwa/espos-p4-cockpit#248`); it then builds against that branch and
+  its *waits for firmware* check stays red until that one merges.
+- Publishing is automatic: `rebuild-wasm.yml` commits the bundle after a
+  push to main that touches the build inputs and after every firmware
+  push (`cockpit-updated` from the firmware's `notify-wasm.yml`). The
+  release PR waits on `bundle-current.yml`, and a release asks the
+  designer and the HMI to move their pin. README's "How a change
+  travels" has the whole chain; keep it in step with the workflows.

@@ -1,0 +1,59 @@
+name: Re-run pull requests on a firmware change
+
+# A pull request here can be red only because the firmware change it needs is
+# not on the firmware's main yet, whether its description names that change
+# with a Needs: line (rebuild-wasm.yml) or not. The firmware's notify-wasm.yml
+# sends cockpit-updated after each push to its main, and this re-runs the
+# failed rebuild-wasm runs of the open pull requests that could now pass:
+# those naming no firmware pull request, and those whose firmware pull
+# request is merged now. A workflow of its own, so a rebuild of main that a
+# newer push cancels cannot take the re-runs with it.
+on:
+  repository_dispatch:
+    types: [cockpit-updated]
+
+permissions: {}
+
+env:
+  FIRMWARE: dirkwa/espos-p4-cockpit
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    # Long enough to wait out a pull request's build in progress.
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh pr list --state open --base main --json number,headRefOid,body --limit 100 > prs.json
+          for row in $(jq -r '.[] | @base64' prs.json); do
+            pr=$(base64 -d <<< "$row" | jq -r .number)
+            sha=$(base64 -d <<< "$row" | jq -r .headRefOid)
+            needs=$(base64 -d <<< "$row" | jq -r '.body // ""' | tr -d '\r' \
+              | sed -nE 's#^[[:space:]]*Needs:[[:space:]]*(dirkwa|signalk-espOS)/espos-p4-cockpit\#([0-9]+)[[:space:]]*$#\2#ip' \
+              | head -n1)
+            if [ -n "$needs" ] && [ "$(gh api "repos/$FIRMWARE/pulls/$needs" --jq .merged)" != true ]; then
+              echo "#$pr still waits for $FIRMWARE#$needs."
+              continue
+            fi
+            # The newest run that is not cancelled (a cancelled one was
+            # superseded). One still building may yet fail on the firmware that
+            # just merged, so wait for it rather than skip it.
+            for _ in $(seq 50); do
+              run=$(gh run list --workflow rebuild-wasm.yml --event pull_request --commit "$sha" \
+                      --json databaseId,status,conclusion --limit 10 \
+                    | jq -c '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] // empty')
+              [ -n "$run" ] && [ "$(jq -r .status <<< "$run")" != completed ] || break
+              sleep 60
+            done
+            if [ -n "$run" ] && [ "$(jq -r .conclusion <<< "$run")" = failure ]; then
+              id=$(jq -r .databaseId <<< "$run")
+              echo "Re-running run $id of #$pr."
+              gh run rerun "$id" || echo "::warning::could not re-run run $id of #$pr"
+            fi
+          done

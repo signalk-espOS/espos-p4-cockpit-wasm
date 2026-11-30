@@ -1,18 +1,43 @@
 name: Rebuild WASM preview bundle
 
-# Publishing is manual, by design: this repo has no trigger tying it to
-# firmware changes (see AGENTS.md's "No source forks" invariant -- there is
-# no dependency edge CI could watch, since widget_factory.cpp lives in a
-# different repo entirely). Run it whenever that repo's widget set moves
-# and the designer's WASM preview needs to catch up.
+# widget_factory.cpp and the layout player are compiled verbatim from the
+# firmware repository, so the bundle goes stale from two sides: a change here
+# and a change on the firmware's main branch. Both rebuild it on their own:
 #
-# Every pull request runs the build job alone, against firmware main.
-# widget_factory.cpp is compiled verbatim from the firmware, so a firmware
-# change can break this build without anyone touching this repo; a red
-# check here means the shims drifted, and says so the day it happens
-# rather than weeks later.
+#   push to main            a change to the build inputs here
+#   repository_dispatch     cockpit-updated, sent by the firmware's
+#                           notify-wasm.yml after a push to its main that
+#                           touches what this build reads
+#   workflow_dispatch       by hand, against any firmware repo and ref
+#
+# Each of those commits the bundle when it changed. A commit made with the
+# workflow token starts no workflow, so release-please.yml picks the rebuild
+# up through workflow_run and refreshes the release PR, and
+# bundle-current.yml holds the release PR until the bundle on main is current.
+#
+# A pull request only proves the build. When it needs a firmware change that
+# is not on the firmware's main yet, its description names that pull request
+# on a line of its own:
+#
+#   Needs: dirkwa/espos-p4-cockpit#248
+#
+# The bundle is then built against that pull request's branch, and the
+# "waits for firmware" check stays red, saying which pull request it waits
+# for, until that one is merged. Merging it sends cockpit-updated, which
+# re-runs the failed runs of the pull requests here, so they turn green
+# without anyone pushing.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "cmake/**"
+      - CMakeLists.txt
+      - .github/workflows/rebuild-wasm.yml
+  repository_dispatch:
+    types: [cockpit-updated]
   workflow_dispatch:
     inputs:
       firmware_repo:
@@ -24,22 +49,109 @@ on:
         required: false
         default: "main"
 
-# Read-only by default; only the publish job below widens to write.
+# The run name is what bundle-current.yml recognises a rebuild of main by, so
+# a trial against another firmware never passes for one.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && github.event.pull_request.title ||
+  format('Rebuild against {0}@{1}', inputs.firmware_repo || 'dirkwa/espos-p4-cockpit', inputs.firmware_ref || 'main') }}
+
+# One build per pull request and one per branch, the newest winning: a
+# superseded bundle must never be committed after a newer one. An edit of the
+# title alone builds again too: a run whose jobs were skipped would count as
+# passing checks. A manual trial against another firmware publishes nothing on
+# main, so it gets a group of its own and cannot cancel a rebuild that would.
+concurrency:
+  group: >-
+    rebuild-wasm-${{ github.event.pull_request.number || github.ref }}${{
+    ((inputs.firmware_repo != '' && inputs.firmware_repo != 'dirkwa/espos-p4-cockpit') ||
+    (inputs.firmware_ref != '' && inputs.firmware_ref != 'main')) && '-trial' || '' }}
+  cancel-in-progress: true
+
+# Read-only by default; only the jobs that write widen it.
 permissions:
   contents: read
 
+env:
+  DEFAULT_FIRMWARE: dirkwa/espos-p4-cockpit
+
 jobs:
+  # Which firmware to build against, and whether the result is published.
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      repo: ${{ steps.pick.outputs.repo }}
+      ref: ${{ steps.pick.outputs.ref }}
+      label: ${{ steps.pick.outputs.label }}
+      needs: ${{ steps.pick.outputs.needs }}
+      waiting: ${{ steps.pick.outputs.waiting }}
+      publish: ${{ steps.pick.outputs.publish }}
+    steps:
+      # Inputs, the description and the dispatch payload reach the shell as
+      # environment variables, never spliced into the script.
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          INPUT_REPO: ${{ inputs.firmware_repo }}
+          INPUT_REF: ${{ inputs.firmware_ref }}
+        run: |
+          repo="${INPUT_REPO:-$DEFAULT_FIRMWARE}"
+          ref="${INPUT_REF:-main}"
+          needs="" waiting=false publish=false
+          if [ "$EVENT" = pull_request ]; then
+            # Read live, not from the event: a re-run replays the event as it
+            # was, and the description may have been edited since.
+            body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+            needs=$(printf '%s\n' "$body" | tr -d '\r' \
+              | sed -nE 's#^[[:space:]]*Needs:[[:space:]]*(dirkwa|signalk-espOS)/espos-p4-cockpit\#([0-9]+)[[:space:]]*$#\2#ip' \
+              | head -n1)
+            if [ -n "$needs" ]; then
+              state=$(gh api "repos/$DEFAULT_FIRMWARE/pulls/$needs" --jq 'if .merged then "merged" else .state end')
+              case "$state" in
+                open)
+                  ref="refs/pull/$needs/head" waiting=true
+                  echo "Building against $DEFAULT_FIRMWARE#$needs, which is still open." ;;
+                merged)
+                  echo "$DEFAULT_FIRMWARE#$needs is merged; building against main." ;;
+                *)
+                  echo "::error::This pull request needs $DEFAULT_FIRMWARE#$needs, which was closed without merging. Drop the Needs: line or name the pull request that replaced it."
+                  exit 1 ;;
+              esac
+            fi
+          elif [ "$GITHUB_REF" != refs/heads/main ] || { [ "$repo" = "$DEFAULT_FIRMWARE" ] && [ "$ref" = main ]; }; then
+            # main takes only a bundle built from firmware main; a trial
+            # against another firmware publishes to the branch it ran on.
+            publish=true
+          else
+            echo "A trial against $repo@$ref on main proves the build and publishes nothing."
+          fi
+          label="$repo@$ref"
+          [ -n "$needs" ] && [ "$waiting" = true ] && label="$DEFAULT_FIRMWARE#$needs"
+          {
+            echo "repo=$repo"
+            echo "ref=$ref"
+            echo "label=$label"
+            echo "needs=$needs"
+            echo "waiting=$waiting"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
   # Builds with a read-only token. GITHUB_TOKEN's scope is per JOB, not per
   # step, so a write-capable token anywhere in this job would be reachable by
-  # the CMake that runs from the caller-chosen firmware repo. Keeping the
-  # build and the push in separate jobs is what actually isolates it; the
-  # bundle crosses between them as an artifact.
+  # the CMake that runs from the chosen firmware checkout. Keeping the build
+  # and the push in separate jobs is what actually isolates it; the bundle
+  # crosses between them as an artifact.
   build:
+    needs: firmware
     runs-on: ubuntu-latest
-    env:
-      # Inputs are empty on pull_request runs; those build against main.
-      FIRMWARE_REPO: ${{ inputs.firmware_repo || 'dirkwa/espos-p4-cockpit' }}
-      FIRMWARE_REF: ${{ inputs.firmware_ref || 'main' }}
+    outputs:
+      firmware_sha: ${{ steps.fw.outputs.sha }}
+      bundle_hash: ${{ steps.verify.outputs.hash }}
     steps:
       - name: Checkout this repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -52,15 +164,17 @@ jobs:
       - name: Checkout firmware
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          repository: ${{ env.FIRMWARE_REPO }}
-          ref: ${{ env.FIRMWARE_REF }}
+          repository: ${{ needs.firmware.outputs.repo }}
+          ref: ${{ needs.firmware.outputs.ref }}
           submodules: recursive
           persist-credentials: false
           path: firmware
 
-      - name: read pinned IDF version
-        id: idf
-        run: echo "version=$(cat firmware/.idf-version)" >> "$GITHUB_OUTPUT"
+      - name: read pinned IDF version and firmware commit
+        id: fw
+        run: |
+          echo "version=$(cat firmware/.idf-version)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git -C firmware rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # The only reason this step runs at all: it makes the ESP-IDF
       # component manager fetch LVGL + ArduinoJson into
@@ -70,7 +184,7 @@ jobs:
       # so no signing key is needed (CMake's throwaway dev key is fine).
       - uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d # v1 branch head, 2024-11-08
         with:
-          esp_idf_version: ${{ steps.idf.outputs.version }}
+          esp_idf_version: ${{ steps.fw.outputs.version }}
           target: esp32p4
           command: idf.py build
           path: firmware
@@ -93,12 +207,37 @@ jobs:
           emcmake cmake -B build -S . -DFW_CHECKOUT="${{ github.workspace }}/firmware"
           cmake --build build -j"$(nproc)"
 
+      # bundle-current.yml hashes main's committed bundle the same way.
       - name: Verify build output
+        id: verify
         working-directory: wasm
         run: |
           test -s public/jlp_wasm.js
           test -s public/jlp_wasm.wasm
           ls -l public/jlp_wasm.js public/jlp_wasm.wasm
+          echo "hash=$(cat public/jlp_wasm.js public/jlp_wasm.wasm | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+      # The usual cause of a red pull request here is a firmware change that
+      # is not on main yet; say how to declare it rather than leave only the
+      # compiler errors.
+      - name: Explain a failure
+        if: failure() && github.event_name == 'pull_request' && needs.firmware.outputs.needs == ''
+        env:
+          FIRMWARE: ${{ needs.firmware.outputs.repo }}
+        run: |
+          {
+            echo "### The bundle does not build against $FIRMWARE@main"
+            echo
+            echo "If this pull request needs a firmware pull request that is not merged yet,"
+            echo "add a line like this to its description:"
+            echo
+            echo '```'
+            echo "Needs: $FIRMWARE#123"
+            echo '```'
+            echo
+            echo "The build then runs against that pull request's branch, and the"
+            echo "*waits for firmware* check says what this one is waiting for."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Hand the bundle to the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,45 +249,154 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Red while the firmware pull request named by Needs: is open, so the
+  # pull request cannot look ready before the firmware it is built against
+  # is on main. It names that pull request in the check's summary.
+  waits-for-firmware:
+    name: waits for firmware
+    needs: firmware
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          WAITING: ${{ needs.firmware.outputs.waiting }}
+          NEEDS: ${{ needs.firmware.outputs.needs }}
+        run: |
+          if [ "$WAITING" != true ]; then
+            if [ -n "$NEEDS" ]; then
+              echo "$DEFAULT_FIRMWARE#$NEEDS is merged." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Needs no unmerged firmware change." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          url="https://github.com/$DEFAULT_FIRMWARE/pull/$NEEDS"
+          {
+            echo "### Waits for [$DEFAULT_FIRMWARE#$NEEDS]($url)"
+            echo
+            echo "The bundle is built against that pull request's branch. This check turns"
+            echo "green on its own once it is merged into the firmware's main."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Waits for $url to be merged. The build runs against its branch; this check re-runs when the firmware's main moves."
+          exit 1
+
   # Per AGENTS.md: "The generated public/jlp_wasm.{js,wasm} are committed so
   # the designer's copy-wasm.sh can pull them without an emscripten
-  # toolchain." Commits to whatever branch the workflow was dispatched on --
-  # the operator picks the target by picking which branch to run against.
-  # A run on main that commits a new bundle then refreshes the release PR
-  # (release-please.yml listens for this workflow finishing).
+  # toolchain." Commits to the branch the run is on: main for a push or a
+  # dispatch, the operator's pick for a manual run.
   #
   # A separate job so the write token never coexists with the firmware build:
   # this one checks out only this repo and runs no caller-supplied code.
   publish:
-    # Only a manual run publishes; a pull request just proves the build.
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [firmware, build]
+    if: needs.firmware.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      # The branch tip, not the run's commit, so the push is a fast-forward;
+      # the full history, so the build inputs can be compared with the run's
+      # commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-bundle
           path: public
 
+      # The subject stays the one release-please.yml's gate knows; the
+      # firmware commit goes in the body, so the history says what a bundle
+      # was built from.
       - name: Commit rebuilt bundle
-        # The inputs reach the shell as environment variables, never spliced
-        # into the script: ${{ }} expands before the shell parses the line, so
-        # a ref like `x";id;#` in the commit message would close the quote and
-        # run as a command.
         env:
-          FIRMWARE_REPO: ${{ inputs.firmware_repo }}
-          FIRMWARE_REF: ${{ inputs.firmware_ref }}
+          FIRMWARE_REPO: ${{ needs.firmware.outputs.repo }}
+          FIRMWARE_REF: ${{ needs.firmware.outputs.ref }}
+          FIRMWARE_SHA: ${{ needs.build.outputs.firmware_sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
+          # A re-run keeps its original commit, so the branch may carry newer
+          # build inputs than the bundle was built from. Such a bundle must not
+          # replace the one built from them; a docs change in between is fine.
+          inputs_match() { git diff --quiet "$GITHUB_SHA" HEAD -- src cmake CMakeLists.txt; }
+          if ! inputs_match; then
+            echo "$BRANCH has newer build inputs than $GITHUB_SHA; not publishing this bundle." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add public/jlp_wasm.js public/jlp_wasm.wasm
           if git diff --cached --quiet; then
-            echo "No changes to the WASM bundle -- nothing to commit."
+            echo "No changes to the WASM bundle -- nothing to commit." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git commit -m "build: rebuild WASM bundle against ${FIRMWARE_REPO}@${FIRMWARE_REF}"
-          git push
+          git commit -m "build: rebuild WASM bundle against ${FIRMWARE_REPO}@${FIRMWARE_REF}" \
+                     -m "Firmware: ${FIRMWARE_REPO}@${FIRMWARE_SHA}"
+          # Only the bundle changed, so a branch that moved meanwhile (a docs
+          # merge) rebases cleanly. A change to the build inputs started a
+          # newer run, which cancels this one.
+          for attempt in 1 2 3; do
+            git push origin "HEAD:refs/heads/$BRANCH" && break
+            [ "$attempt" = 3 ] && exit 1
+            git pull --rebase origin "$BRANCH"
+            if ! inputs_match; then
+              echo "$BRANCH moved to newer build inputs meanwhile; not publishing this bundle." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "Committed a new bundle built from ${FIRMWARE_REPO}@${FIRMWARE_SHA}." >> "$GITHUB_STEP_SUMMARY"
+
+  # Names the firmware commit a successful rebuild of main was built from,
+  # and the hash of the bundle it built, in the job's name, where
+  # bundle-current.yml reads both back through the API and checks main's
+  # committed bundle against the hash. Also when the bundle came out
+  # unchanged, which commits nothing.
+  record:
+    name: built from firmware ${{ needs.build.outputs.firmware_sha }} bundle ${{ needs.build.outputs.bundle_hash }}
+    needs: [firmware, build, publish]
+    if: needs.publish.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Built from firmware ${{ needs.build.outputs.firmware_sha }}, bundle ${{ needs.build.outputs.bundle_hash }}."
+
+  # A rebuild of main that fails is otherwise only a red run nobody opens.
+  # It keeps one issue open while main does not build, and closes it on the
+  # next success.
+  report:
+    needs: [firmware, build, publish]
+    if: >-
+      always() && needs.firmware.outputs.publish == 'true' && github.ref == 'refs/heads/main' &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The WASM bundle does not build on main
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      FIRMWARE: ${{ needs.firmware.outputs.label }}
+      FIRMWARE_SHA: ${{ needs.build.outputs.firmware_sha }}
+    steps:
+      - run: |
+          issue=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+            | jq -r --arg t "$TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [ "$FAILED" = true ]; then
+            note="The rebuild of main against $FIRMWARE${FIRMWARE_SHA:+ ($FIRMWARE_SHA)} failed: $RUN_URL"
+            if [ -n "$issue" ]; then
+              gh issue comment "$issue" --body "$note"
+            else
+              gh issue create --title "$TITLE" --body "$note
+
+          The bundle on main, and so the next release, stays at the last one that built. The usual cause is a firmware change the shims in \`src/\` do not follow yet. This issue closes itself on the next successful rebuild."
+            fi
+          elif [ -n "$issue" ]; then
+            gh issue close "$issue" --comment "Main builds again: $RUN_URL"
+          fi
