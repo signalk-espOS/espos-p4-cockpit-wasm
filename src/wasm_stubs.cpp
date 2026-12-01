@@ -423,35 +423,46 @@ void put_string(const std::string& p, const std::string& v) {
 void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
 // The REST call itself is the page's: Module.jlpApi(method, path, json)
 // sends it as the signed-in user. The page has no queue of its own, so a
-// request waits here until the one before it is answered: a mode change
-// then still lands before the engage that follows it. An urgent call
-// (Standby) goes out at once, as on the panel, under a negative id.
+// request waits here until the one before it is answered, and its steps go
+// one after the other: a mode change then still lands before the engage
+// that follows it. An urgent call (Standby) goes out at once, as on the
+// panel, under a negative id, and cancels what waits or is between steps.
+// The page cannot read an answer's body, so `_default` stays unresolved.
 namespace {
 struct ApiCall {
-  std::string method, path, json;
+  std::vector<ApiStep> steps;
+  size_t next = 0;
   std::function<void(bool)> done;
   ApiOpts opts;
   double queued_ms;
 };
 std::deque<ApiCall> g_api_queue;
 bool g_api_busy = false;
+bool g_api_cancelled = false;  // the call in flight was cancelled
 int g_api_id = 0;
 int g_urgent_id = 0;
 std::map<int, std::function<void(bool)>> g_urgent_done;
+
+bool api_step(ApiCall& c) {
+  const ApiStep& st = c.steps[c.next++];
+  return jlp_emit_api(st.method, st.path.c_str(), st.json.c_str(),
+                      ++g_api_id) != 0;
+}
 
 void api_next() {
   while (!g_api_busy && !g_api_queue.empty()) {
     ApiCall& c = g_api_queue.front();
     const double waited = emscripten_get_now() - c.queued_ms;
-    if (c.opts.max_age_ms != 0 && waited > c.opts.max_age_ms) {
+    if (c.steps.empty() ||
+        (c.opts.max_age_ms != 0 && waited > c.opts.max_age_ms)) {
       auto done = std::move(c.done);
       g_api_queue.pop_front();
       if (done) done(false);
       continue;
     }
     g_api_busy = true;
-    if (!jlp_emit_api(c.method.c_str(), c.path.c_str(), c.json.c_str(),
-                      ++g_api_id)) {
+    g_api_cancelled = false;
+    if (!api_step(c)) {
       // No page to send it: the designer's preview.
       g_api_busy = false;
       g_api_queue.clear();
@@ -461,26 +472,31 @@ void api_next() {
 }
 }  // namespace
 
-void api_request(const char* method, const std::string& path,
-                 const std::string& json, std::function<void(bool)> done,
+void api_request(std::vector<ApiStep> steps, std::function<void(bool)> done,
                  ApiOpts opts) {
   if (opts.urgent) {
-    // Keep the call in flight; drop what waits behind it.
+    // Keep the call in flight, but let it take no further step; drop what
+    // waits behind it.
     std::deque<ApiCall> keep;
     if (g_api_busy && !g_api_queue.empty()) {
       keep.push_back(std::move(g_api_queue.front()));
+      g_api_cancelled = true;
     }
     g_api_queue.swap(keep);
-    const int id = --g_urgent_id;
-    if (!jlp_emit_api(method, path.c_str(), json.c_str(), id)) {
-      if (done) done(false);
-      return;
+    for (const ApiStep& st : steps) {
+      const int id = --g_urgent_id;
+      if (!jlp_emit_api(st.method, st.path.c_str(), st.json.c_str(), id)) {
+        if (done) done(false);
+        return;
+      }
+      // Urgent calls are single steps; only the last one answers.
+      g_urgent_done[id] = nullptr;
+      if (&st == &steps.back()) g_urgent_done[id] = std::move(done);
     }
-    g_urgent_done.emplace(id, std::move(done));
     return;
   }
-  g_api_queue.push_back(ApiCall{method, path, json, std::move(done), opts,
-                                emscripten_get_now()});
+  g_api_queue.push_back(
+      ApiCall{std::move(steps), 0, std::move(done), opts, emscripten_get_now()});
   api_next();
 }
 
@@ -494,7 +510,18 @@ void api_answered(int id, bool ok) {
     return;
   }
   if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
-  auto done = std::move(g_api_queue.front().done);
+  ApiCall& c = g_api_queue.front();
+  if (g_api_cancelled) {
+    g_api_queue.pop_front();
+    g_api_busy = false;
+    api_next();
+    return;
+  }
+  if (ok && c.next < c.steps.size()) {
+    if (api_step(c)) return;
+    ok = false;
+  }
+  auto done = std::move(c.done);
   g_api_queue.pop_front();
   g_api_busy = false;
   if (done) done(ok);
