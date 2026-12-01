@@ -44,8 +44,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -53,6 +55,13 @@
 namespace jlp {
 
 // ----- SubjectRegistry --------------------------------------------------
+
+std::optional<SubjectKind> SubjectRegistry::kind_of(
+    const std::string& path) const {
+  auto it = map_.find(path);
+  if (it == map_.end()) return std::nullopt;
+  return it->second.entry->kind;
+}
 
 lv_subject_t* SubjectRegistry::get_or_create(const std::string& path,
                                              SubjectKind kind) {
@@ -377,6 +386,44 @@ EM_JS(int, jlp_emit_ack, (const char* path), {
   return 1;
 });
 
+// Module.jlpApi answers whether the server took the request, as a boolean
+// or a promise of one; the answer comes back through jlp_api_done. After
+// 3 s, as on the panel, the request counts as failed and its AbortSignal
+// fires, so the page cancels it before the next one is sent: a slow mode
+// change must not land after a later request.
+EM_JS(int, jlp_emit_api, (const char* method, const char* path,
+                          const char* json, int id), {
+  if (typeof Module.jlpApi !== "function") return 0;
+  const m = UTF8ToString(method);
+  const p = UTF8ToString(path);
+  const j = UTF8ToString(json);
+  setTimeout(() => {
+    let settled = false;
+    const abort = new AbortController();
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      Module._jlp_api_done(id, ok ? 1 : 0);
+    };
+    const deadline = setTimeout(() => {
+      console.error("jlpApi: no answer for", m, p);
+      abort.abort(new DOMException("jlpApi timed out", "TimeoutError"));
+      done(false);
+    }, 3000);
+    try {
+      Promise.resolve(Module.jlpApi(m, p, j, abort.signal)).then(done, (e) => {
+        console.error("jlpApi", e);
+        done(false);
+      });
+    } catch (e) {
+      console.error("jlpApi", e);
+      done(false);
+    }
+  }, 0);
+  return 1;
+});
+
 namespace jlp {
 
 namespace {
@@ -397,6 +444,123 @@ void put_string(const std::string& p, const std::string& v) {
   emit_put(p, v.c_str());
 }
 void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
+// The REST call itself is the page's: Module.jlpApi(method, path, json,
+// signal) sends it as the signed-in user. The page has no queue of its
+// own, so a request waits here until the one before it is answered, and
+// its steps go one after the other: a mode change then still lands before
+// the engage that follows it. An urgent call (Standby) goes out at once,
+// as on the panel, under a negative id, and cancels what waits or is
+// between steps; a request made after it waits for its answer, so a later
+// mode change cannot overtake Standby.
+// The page cannot read an answer's body, so `_default` stays unresolved.
+namespace {
+struct ApiCall {
+  std::vector<ApiStep> steps;
+  size_t next = 0;
+  std::function<void(bool)> done;
+  ApiOpts opts;
+  double queued_ms;
+};
+std::deque<ApiCall> g_api_queue;
+bool g_api_busy = false;
+bool g_api_cancelled = false;  // the call in flight was cancelled
+int g_api_id = 0;
+int g_urgent_id = 0;
+std::map<int, std::function<void(bool)>> g_urgent_done;
+
+bool api_step(ApiCall& c) {
+  const ApiStep& st = c.steps[c.next++];
+  return jlp_emit_api(st.method, st.path.c_str(), st.json.c_str(),
+                      ++g_api_id) != 0;
+}
+
+void api_next() {
+  while (!g_api_busy && g_urgent_done.empty() && !g_api_queue.empty()) {
+    ApiCall& c = g_api_queue.front();
+    const double waited = emscripten_get_now() - c.queued_ms;
+    if (c.steps.empty() ||
+        (c.opts.max_age_ms != 0 && waited > c.opts.max_age_ms)) {
+      auto done = std::move(c.done);
+      g_api_queue.pop_front();
+      if (done) done(false);
+      continue;
+    }
+    g_api_busy = true;
+    g_api_cancelled = false;
+    if (!api_step(c)) {
+      // No page to send it: the designer's preview. Each caller still
+      // hears that its request failed.
+      g_api_busy = false;
+      std::deque<ApiCall> failed;
+      failed.swap(g_api_queue);
+      for (ApiCall& f : failed) {
+        if (f.done) f.done(false);
+      }
+    }
+    return;
+  }
+}
+}  // namespace
+
+void api_request(std::vector<ApiStep> steps, std::function<void(bool)> done,
+                 ApiOpts opts) {
+  if (opts.urgent) {
+    // Keep the call in flight, but let it take no further step; drop what
+    // waits behind it. Dropped and cancelled calls never answer, as
+    // sk_put.h promises the firmware's callers: Standby overrode them, and
+    // a false would tell the helm the autopilot did not answer.
+    std::deque<ApiCall> keep;
+    if (g_api_busy && !g_api_queue.empty()) {
+      keep.push_back(std::move(g_api_queue.front()));
+      g_api_cancelled = true;
+    }
+    g_api_queue.swap(keep);
+    for (const ApiStep& st : steps) {
+      const int id = --g_urgent_id;
+      if (!jlp_emit_api(st.method, st.path.c_str(), st.json.c_str(), id)) {
+        if (done) done(false);
+        return;
+      }
+      // Urgent calls are single steps; only the last one answers.
+      g_urgent_done[id] = nullptr;
+      if (&st == &steps.back()) g_urgent_done[id] = std::move(done);
+    }
+    return;
+  }
+  g_api_queue.push_back(
+      ApiCall{std::move(steps), 0, std::move(done), opts, emscripten_get_now()});
+  api_next();
+}
+
+void api_answered(int id, bool ok) {
+  if (id < 0) {
+    auto it = g_urgent_done.find(id);
+    if (it == g_urgent_done.end()) return;
+    auto done = std::move(it->second);
+    g_urgent_done.erase(it);
+    if (done) done(ok);
+    api_next();
+    return;
+  }
+  if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
+  ApiCall& c = g_api_queue.front();
+  if (g_api_cancelled) {
+    // Cancelled by an urgent call: no answer, see api_request().
+    g_api_queue.pop_front();
+    g_api_busy = false;
+    api_next();
+    return;
+  }
+  if (ok && c.next < c.steps.size()) {
+    if (api_step(c)) return;
+    ok = false;
+  }
+  auto done = std::move(c.done);
+  g_api_queue.pop_front();
+  g_api_busy = false;
+  if (done) done(ok);
+  api_next();
+}
 // As on the panel, the caller acks locally first; this only tells the
 // server, and answers false when no page is there to do it.
 bool put_notification_ack(const std::string& path_after_prefix) {

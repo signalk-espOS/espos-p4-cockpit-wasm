@@ -60,12 +60,22 @@ const mod = await createJlpWasm({
   jlpPut: (path, valueJson) => { /* PUT to Signal K */ },
   // Reserved for the alert overlay, which this build does not draw yet.
   jlpAck: (pathAfterPrefix) => { /* state: normal delta */ },
+  // REST of the v2 APIs (the autopilot): send as the signed-in user,
+  // answer true for a 2xx. One at a time; the next waits for the answer.
+  // After 3 s the call counts as failed and `signal` aborts: pass it to
+  // fetch, so the page cancels a slow call before the next one goes out.
+  jlpApi: async (method, path, json, signal) => {
+    const r = await fetch(path, { method, body: json || undefined, signal })
+    return r.ok
+  },
 })
 mod._jlp_init(1920, 1080)
 mod._jlp_run_layout(ptr)          // "" or why not; replaces any preview
 mod._jlp_pointer(x, y, 1)         // touch, in display pixels; 0 on release
 mod._jlp_select_screen(idPtr)     // 1 when shown
 mod._jlp_set_read_only(1)         // values only: tabs and swipes, no writes; 1 when set
+mod._jlp_set_value_string(pathPtr, textPtr)  // string values, e.g. steering.autopilot.state
+mod._jlp_set_value_null(pathPtr)  // the server set it to null: a bool reads false, a string empty
 mod.UTF8ToString(mod._jlp_widget_catalog())  // the firmware's /hello widgets;
                                              // drop the kinds a page cannot feed
 ```

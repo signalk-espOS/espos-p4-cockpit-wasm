@@ -11,6 +11,8 @@
 //   jlp_set_value_float(p, v)     — push a simulated SK float.
 //   jlp_set_value_int  (p, v)     — push a simulated SK int.
 //   jlp_set_value_bool (p, b)     — push a simulated SK bool.
+//   jlp_set_value_string(p, s)    — push a SK string (autopilot state).
+//   jlp_set_value_null(p)         — a path the server set to null.
 //
 // jlp_apply_layout is the designer's preview: the first screen only,
 // no tab strip, no input. A browser display (signalk-espos-hmi) runs
@@ -19,7 +21,8 @@
 //   jlp_select_screen(id)         — show a screen as a tab tap would.
 //   jlp_pointer(x, y, pressed)    — touch in, in display pixels.
 //   jlp_widget_catalog()          — the kinds and fields this build has.
-// Writes leave through Module.jlpPut / Module.jlpAck (wasm_stubs.cpp).
+// Writes leave through Module.jlpPut / Module.jlpAck, REST calls of the
+// v2 APIs through Module.jlpApi, answered by jlp_api_done (wasm_stubs.cpp).
 // LayoutManager itself stays out: persistence, the status strip and the
 // device overlays belong to the panel.
 
@@ -133,6 +136,7 @@ static void paint_screen() {
 
 namespace jlp {
 void note_value_rx(const char* path);  // wasm_stubs.cpp
+void api_answered(int id, bool ok);    // wasm_stubs.cpp
 }
 
 extern "C" {
@@ -531,6 +535,31 @@ void jlp_set_value_int(const char* path, int v) {
   if (!s) return;
   jlp::note_value_rx(path);
   lv_subject_set_int(s, v);
+}
+
+// A path the server set to null, as the panel takes it: a bool reads
+// false, a string empty; numbers keep their last reading.
+EMSCRIPTEN_KEEPALIVE
+void jlp_set_value_null(const char* path) {
+  lv_subject_t* s = jlp::registry().lookup(path);
+  const auto kind = jlp::registry().kind_of(path);
+  if (!s || !kind) return;
+  jlp::note_value_rx(path);
+  if (*kind == jlp::SubjectKind::Bool) lv_subject_set_int(s, 0);
+  if (*kind == jlp::SubjectKind::String) lv_subject_copy_string(s, "");
+}
+
+// The page's answer to a Module.jlpApi request (wasm_stubs.cpp).
+EMSCRIPTEN_KEEPALIVE
+void jlp_api_done(int id, int ok) { jlp::api_answered(id, ok != 0); }
+
+// A string value, such as steering.autopilot.state.
+EMSCRIPTEN_KEEPALIVE
+void jlp_set_value_string(const char* path, const char* v) {
+  lv_subject_t* s = jlp::registry().lookup(path);
+  if (!s || s->type != LV_SUBJECT_TYPE_STRING) return;
+  jlp::note_value_rx(path);
+  lv_subject_copy_string(s, v ? v : "");
 }
 
 EMSCRIPTEN_KEEPALIVE
