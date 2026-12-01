@@ -506,7 +506,9 @@ void api_request(std::vector<ApiStep> steps, std::function<void(bool)> done,
                  ApiOpts opts) {
   if (opts.urgent) {
     // Keep the call in flight, but let it take no further step; drop what
-    // waits behind it.
+    // waits behind it. Dropped and cancelled calls never answer, as
+    // sk_put.h promises the firmware's callers: Standby overrode them, and
+    // a false would tell the helm the autopilot did not answer.
     std::deque<ApiCall> keep;
     if (g_api_busy && !g_api_queue.empty()) {
       keep.push_back(std::move(g_api_queue.front()));
@@ -543,6 +545,7 @@ void api_answered(int id, bool ok) {
   if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
   ApiCall& c = g_api_queue.front();
   if (g_api_cancelled) {
+    // Cancelled by an urgent call: no answer, see api_request().
     g_api_queue.pop_front();
     g_api_busy = false;
     api_next();
