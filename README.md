@@ -62,7 +62,12 @@ const mod = await createJlpWasm({
   jlpAck: (pathAfterPrefix) => { /* state: normal delta */ },
   // REST of the v2 APIs (the autopilot): send as the signed-in user,
   // answer true for a 2xx. One at a time; the next waits for the answer.
-  jlpApi: async (method, path, json) => { /* fetch */ return true },
+  // After 3 s the call counts as failed and `signal` aborts: pass it to
+  // fetch, so the page cancels a slow call before the next one goes out.
+  jlpApi: async (method, path, json, signal) => {
+    const r = await fetch(path, { method, body: json || undefined, signal })
+    return r.ok
+  },
 })
 mod._jlp_init(1920, 1080)
 mod._jlp_run_layout(ptr)          // "" or why not; replaces any preview

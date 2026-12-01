@@ -387,9 +387,10 @@ EM_JS(int, jlp_emit_ack, (const char* path), {
 });
 
 // Module.jlpApi answers whether the server took the request, as a boolean
-// or a promise of one; the answer comes back through jlp_api_done. A
-// promise that never settles counts as failed after 3 s, as on the panel,
-// so it cannot hold the queue behind it.
+// or a promise of one; the answer comes back through jlp_api_done. After
+// 3 s, as on the panel, the request counts as failed and its AbortSignal
+// fires, so the page cancels it before the next one is sent: a slow mode
+// change must not land after a later request.
 EM_JS(int, jlp_emit_api, (const char* method, const char* path,
                           const char* json, int id), {
   if (typeof Module.jlpApi !== "function") return 0;
@@ -398,6 +399,7 @@ EM_JS(int, jlp_emit_api, (const char* method, const char* path,
   const j = UTF8ToString(json);
   setTimeout(() => {
     let settled = false;
+    const abort = new AbortController();
     const done = (ok) => {
       if (settled) return;
       settled = true;
@@ -406,10 +408,11 @@ EM_JS(int, jlp_emit_api, (const char* method, const char* path,
     };
     const deadline = setTimeout(() => {
       console.error("jlpApi: no answer for", m, p);
+      abort.abort(new DOMException("jlpApi timed out", "TimeoutError"));
       done(false);
     }, 3000);
     try {
-      Promise.resolve(Module.jlpApi(m, p, j)).then(done, (e) => {
+      Promise.resolve(Module.jlpApi(m, p, j, abort.signal)).then(done, (e) => {
         console.error("jlpApi", e);
         done(false);
       });
@@ -441,8 +444,8 @@ void put_string(const std::string& p, const std::string& v) {
   emit_put(p, v.c_str());
 }
 void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
-// The REST call itself is the page's: Module.jlpApi(method, path, json)
-// sends it as the signed-in user. The page has no queue of its own, so a
+// The REST call itself is the page's: Module.jlpApi(method, path, json,
+// signal) sends it as the signed-in user. The page has no queue of its own, so a
 // request waits here until the one before it is answered, and its steps go
 // one after the other: a mode change then still lands before the engage
 // that follows it. An urgent call (Standby) goes out at once, as on the
