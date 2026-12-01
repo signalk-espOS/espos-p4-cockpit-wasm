@@ -424,7 +424,8 @@ void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
 // The REST call itself is the page's: Module.jlpApi(method, path, json)
 // sends it as the signed-in user. The page has no queue of its own, so a
 // request waits here until the one before it is answered: a mode change
-// then still lands before the engage that follows it.
+// then still lands before the engage that follows it. An urgent call
+// (Standby) goes out at once, as on the panel, under a negative id.
 namespace {
 struct ApiCall {
   std::string method, path, json;
@@ -435,6 +436,8 @@ struct ApiCall {
 std::deque<ApiCall> g_api_queue;
 bool g_api_busy = false;
 int g_api_id = 0;
+int g_urgent_id = 0;
+std::map<int, std::function<void(bool)>> g_urgent_done;
 
 void api_next() {
   while (!g_api_busy && !g_api_queue.empty()) {
@@ -468,6 +471,13 @@ void api_request(const char* method, const std::string& path,
       keep.push_back(std::move(g_api_queue.front()));
     }
     g_api_queue.swap(keep);
+    const int id = --g_urgent_id;
+    if (!jlp_emit_api(method, path.c_str(), json.c_str(), id)) {
+      if (done) done(false);
+      return;
+    }
+    g_urgent_done.emplace(id, std::move(done));
+    return;
   }
   g_api_queue.push_back(ApiCall{method, path, json, std::move(done), opts,
                                 emscripten_get_now()});
@@ -475,6 +485,14 @@ void api_request(const char* method, const std::string& path,
 }
 
 void api_answered(int id, bool ok) {
+  if (id < 0) {
+    auto it = g_urgent_done.find(id);
+    if (it == g_urgent_done.end()) return;
+    auto done = std::move(it->second);
+    g_urgent_done.erase(it);
+    if (done) done(ok);
+    return;
+  }
   if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
   auto done = std::move(g_api_queue.front().done);
   g_api_queue.pop_front();
