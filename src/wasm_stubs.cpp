@@ -445,9 +445,9 @@ void put_string(const std::string& p, const std::string& v) {
 }
 void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
 // The REST call itself is the page's: Module.jlpApi(method, path, json,
-// signal) sends it as the signed-in user. The page has no queue of its own, so a
-// request waits here until the one before it is answered, and its steps go
-// one after the other: a mode change then still lands before the engage
+// signal) sends it as the signed-in user. The page has no queue of its
+// own, so a request waits here until the one before it is answered, and
+// its steps go one after the other: a mode change then still lands before the engage
 // that follows it. An urgent call (Standby) goes out at once, as on the
 // panel, under a negative id, and cancels what waits or is between steps.
 // The page cannot read an answer's body, so `_default` stays unresolved.
