@@ -447,9 +447,11 @@ void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
 // The REST call itself is the page's: Module.jlpApi(method, path, json,
 // signal) sends it as the signed-in user. The page has no queue of its
 // own, so a request waits here until the one before it is answered, and
-// its steps go one after the other: a mode change then still lands before the engage
-// that follows it. An urgent call (Standby) goes out at once, as on the
-// panel, under a negative id, and cancels what waits or is between steps.
+// its steps go one after the other: a mode change then still lands before
+// the engage that follows it. An urgent call (Standby) goes out at once,
+// as on the panel, under a negative id, and cancels what waits or is
+// between steps; a request made after it waits for its answer, so a later
+// mode change cannot overtake Standby.
 // The page cannot read an answer's body, so `_default` stays unresolved.
 namespace {
 struct ApiCall {
@@ -473,7 +475,7 @@ bool api_step(ApiCall& c) {
 }
 
 void api_next() {
-  while (!g_api_busy && !g_api_queue.empty()) {
+  while (!g_api_busy && g_urgent_done.empty() && !g_api_queue.empty()) {
     ApiCall& c = g_api_queue.front();
     const double waited = emscripten_get_now() - c.queued_ms;
     if (c.steps.empty() ||
@@ -535,6 +537,7 @@ void api_answered(int id, bool ok) {
     auto done = std::move(it->second);
     g_urgent_done.erase(it);
     if (done) done(ok);
+    api_next();
     return;
   }
   if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
