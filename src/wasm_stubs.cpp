@@ -47,6 +47,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -54,6 +55,13 @@
 namespace jlp {
 
 // ----- SubjectRegistry --------------------------------------------------
+
+std::optional<SubjectKind> SubjectRegistry::kind_of(
+    const std::string& path) const {
+  auto it = map_.find(path);
+  if (it == map_.end()) return std::nullopt;
+  return it->second.entry->kind;
+}
 
 lv_subject_t* SubjectRegistry::get_or_create(const std::string& path,
                                              SubjectKind kind) {
@@ -379,7 +387,9 @@ EM_JS(int, jlp_emit_ack, (const char* path), {
 });
 
 // Module.jlpApi answers whether the server took the request, as a boolean
-// or a promise of one; the answer comes back through jlp_api_done.
+// or a promise of one; the answer comes back through jlp_api_done. A
+// promise that never settles counts as failed after 3 s, as on the panel,
+// so it cannot hold the queue behind it.
 EM_JS(int, jlp_emit_api, (const char* method, const char* path,
                           const char* json, int id), {
   if (typeof Module.jlpApi !== "function") return 0;
@@ -387,7 +397,17 @@ EM_JS(int, jlp_emit_api, (const char* method, const char* path,
   const p = UTF8ToString(path);
   const j = UTF8ToString(json);
   setTimeout(() => {
-    const done = (ok) => Module._jlp_api_done(id, ok ? 1 : 0);
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      Module._jlp_api_done(id, ok ? 1 : 0);
+    };
+    const deadline = setTimeout(() => {
+      console.error("jlpApi: no answer for", m, p);
+      done(false);
+    }, 3000);
     try {
       Promise.resolve(Module.jlpApi(m, p, j)).then(done, (e) => {
         console.error("jlpApi", e);
@@ -463,9 +483,14 @@ void api_next() {
     g_api_busy = true;
     g_api_cancelled = false;
     if (!api_step(c)) {
-      // No page to send it: the designer's preview.
+      // No page to send it: the designer's preview. Each caller still
+      // hears that its request failed.
       g_api_busy = false;
-      g_api_queue.clear();
+      std::deque<ApiCall> failed;
+      failed.swap(g_api_queue);
+      for (ApiCall& f : failed) {
+        if (f.done) f.done(false);
+      }
     }
     return;
   }
