@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <string>
@@ -377,6 +378,29 @@ EM_JS(int, jlp_emit_ack, (const char* path), {
   return 1;
 });
 
+// Module.jlpApi answers whether the server took the request, as a boolean
+// or a promise of one; the answer comes back through jlp_api_done.
+EM_JS(int, jlp_emit_api, (const char* method, const char* path,
+                          const char* json, int id), {
+  if (typeof Module.jlpApi !== "function") return 0;
+  const m = UTF8ToString(method);
+  const p = UTF8ToString(path);
+  const j = UTF8ToString(json);
+  setTimeout(() => {
+    const done = (ok) => Module._jlp_api_done(id, ok ? 1 : 0);
+    try {
+      Promise.resolve(Module.jlpApi(m, p, j)).then(done, (e) => {
+        console.error("jlpApi", e);
+        done(false);
+      });
+    } catch (e) {
+      console.error("jlpApi", e);
+      done(false);
+    }
+  }, 0);
+  return 1;
+});
+
 namespace jlp {
 
 namespace {
@@ -397,6 +421,67 @@ void put_string(const std::string& p, const std::string& v) {
   emit_put(p, v.c_str());
 }
 void put_null(const std::string& p) { jlp_emit_put(p.c_str(), "null"); }
+// The REST call itself is the page's: Module.jlpApi(method, path, json)
+// sends it as the signed-in user. The page has no queue of its own, so a
+// request waits here until the one before it is answered: a mode change
+// then still lands before the engage that follows it.
+namespace {
+struct ApiCall {
+  std::string method, path, json;
+  std::function<void(bool)> done;
+  ApiOpts opts;
+  double queued_ms;
+};
+std::deque<ApiCall> g_api_queue;
+bool g_api_busy = false;
+int g_api_id = 0;
+
+void api_next() {
+  while (!g_api_busy && !g_api_queue.empty()) {
+    ApiCall& c = g_api_queue.front();
+    const double waited = emscripten_get_now() - c.queued_ms;
+    if (c.opts.max_age_ms != 0 && waited > c.opts.max_age_ms) {
+      auto done = std::move(c.done);
+      g_api_queue.pop_front();
+      if (done) done(false);
+      continue;
+    }
+    g_api_busy = true;
+    if (!jlp_emit_api(c.method.c_str(), c.path.c_str(), c.json.c_str(),
+                      ++g_api_id)) {
+      // No page to send it: the designer's preview.
+      g_api_busy = false;
+      g_api_queue.clear();
+    }
+    return;
+  }
+}
+}  // namespace
+
+void api_request(const char* method, const std::string& path,
+                 const std::string& json, std::function<void(bool)> done,
+                 ApiOpts opts) {
+  if (opts.urgent) {
+    // Keep the call in flight; drop what waits behind it.
+    std::deque<ApiCall> keep;
+    if (g_api_busy && !g_api_queue.empty()) {
+      keep.push_back(std::move(g_api_queue.front()));
+    }
+    g_api_queue.swap(keep);
+  }
+  g_api_queue.push_back(ApiCall{method, path, json, std::move(done), opts,
+                                emscripten_get_now()});
+  api_next();
+}
+
+void api_answered(int id, bool ok) {
+  if (!g_api_busy || id != g_api_id || g_api_queue.empty()) return;
+  auto done = std::move(g_api_queue.front().done);
+  g_api_queue.pop_front();
+  g_api_busy = false;
+  if (done) done(ok);
+  api_next();
+}
 // As on the panel, the caller acks locally first; this only tells the
 // server, and answers false when no page is there to do it.
 bool put_notification_ack(const std::string& path_after_prefix) {
