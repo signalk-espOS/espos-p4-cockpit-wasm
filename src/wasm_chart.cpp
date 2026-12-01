@@ -120,9 +120,18 @@ std::string key_of(const char* chart, const char* theme, int z, long x,
 void mark_failed(const std::string& key, double until) {
   if (g_failed.size() >= kMaxFailed) {
     const double now = emscripten_get_now();
+    bool expired = false;
     for (auto it = g_failed.begin(); it != g_failed.end();) {
-      it = it->second <= now ? g_failed.erase(it) : std::next(it);
+      if (it->second <= now) {
+        it = g_failed.erase(it);
+        expired = true;
+      } else {
+        ++it;
+      }
     }
+    // The retry timer will not see these any more, and only a redraw asks
+    // for them again.
+    if (expired) notify();
   }
   // Still full of live waits: give up the one closest to its end, which is
   // asked for again at most that much early. A screen shows a few dozen
