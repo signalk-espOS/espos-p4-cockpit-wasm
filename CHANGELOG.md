@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0 (2026-12-01)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat: feed the helm widgets by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/46
+* feat: feed the chart widget tiles and ais targets by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/44
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.5.1...v1.6.0
+
 ## 1.5.1 (2026-11-29)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
