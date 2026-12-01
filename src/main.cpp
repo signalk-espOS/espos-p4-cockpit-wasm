@@ -12,6 +12,7 @@
 //   jlp_set_value_int  (p, v)     — push a simulated SK int.
 //   jlp_set_value_bool (p, b)     — push a simulated SK bool.
 //   jlp_set_value_string(p, s)    — push a SK string (autopilot state).
+//   jlp_set_value_null(p)         — a path the server set to null.
 //
 // jlp_apply_layout is the designer's preview: the first screen only,
 // no tab strip, no input. A browser display (signalk-espos-hmi) runs
@@ -534,6 +535,18 @@ void jlp_set_value_int(const char* path, int v) {
   if (!s) return;
   jlp::note_value_rx(path);
   lv_subject_set_int(s, v);
+}
+
+// A path the server set to null, as the panel takes it: a bool reads
+// false, a string empty; numbers keep their last reading.
+EMSCRIPTEN_KEEPALIVE
+void jlp_set_value_null(const char* path) {
+  lv_subject_t* s = jlp::registry().lookup(path);
+  const auto kind = jlp::registry().kind_of(path);
+  if (!s || !kind) return;
+  jlp::note_value_rx(path);
+  if (*kind == jlp::SubjectKind::Bool) lv_subject_set_int(s, 0);
+  if (*kind == jlp::SubjectKind::String) lv_subject_copy_string(s, "");
 }
 
 // The page's answer to a Module.jlpApi request (wasm_stubs.cpp).
