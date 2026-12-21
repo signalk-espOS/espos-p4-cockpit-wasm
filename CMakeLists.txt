@@ -66,11 +66,16 @@ endif()
 # checkout from before they existed still builds.
 file(GLOB FW_FONTS CONFIGURE_DEPENDS "${FW_ROOT}/fonts/*.c")
 
-# The TrueType face a scaled layout draws its text in: LVGL's Montserrat
-# Medium (SIL OFL 1.1), the face the firmware's bitmap fonts come from.
-set(TTF_SOURCE "${LVGL_ROOT}/scripts/generators/built_in_font/Montserrat-Medium.ttf")
+# The TrueType face a scaled layout draws its text in: Montserrat Medium
+# (SIL OFL 1.1), the file the firmware's bitmap fonts come from. The
+# firmware keeps it in main/jlp/fonts since LVGL 9.6.1 stopped shipping
+# it; an older checkout still has LVGL's copy.
+set(TTF_SOURCE "${FW_ROOT}/fonts/Montserrat-Medium.ttf")
 if(NOT EXISTS "${TTF_SOURCE}")
-  message(FATAL_ERROR "Montserrat-Medium.ttf not found at ${TTF_SOURCE}")
+  set(TTF_SOURCE "${LVGL_ROOT}/scripts/generators/built_in_font/Montserrat-Medium.ttf")
+endif()
+if(NOT EXISTS "${TTF_SOURCE}")
+  message(FATAL_ERROR "Montserrat-Medium.ttf not found in ${FW_ROOT}/fonts or LVGL's scripts")
 endif()
 set(TTF_C "${CMAKE_BINARY_DIR}/montserrat_medium_ttf.c")
 add_custom_command(
