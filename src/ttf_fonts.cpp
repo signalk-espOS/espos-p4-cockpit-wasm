@@ -17,6 +17,10 @@
 
 extern "C" const unsigned char jlp_montserrat_medium_ttf[];
 extern "C" const unsigned int jlp_montserrat_medium_ttf_len;
+#ifdef JLP_HAS_ICONS
+extern "C" const unsigned char jlp_icons_ttf[];
+extern "C" const unsigned int jlp_icons_ttf_len;
+#endif
 
 namespace {
 
@@ -44,6 +48,26 @@ const lv_font_t* ttf_font(int32_t screen_px) {
   return f;
 }
 
+#ifdef JLP_HAS_ICONS
+// The tab icons at the exact size, as ttf_font does for text: the
+// compiled icon fonts stop at 36 px.
+const lv_font_t* icon_font(int32_t screen_px) {
+  static std::map<int32_t, lv_font_t*> m;
+  if (screen_px < 1) screen_px = 1;
+  auto it = m.find(screen_px);
+  if (it != m.end()) return it->second;
+  lv_font_t* f = lv_tiny_ttf_create_data(jlp_icons_ttf, jlp_icons_ttf_len, screen_px);
+  if (!f) return nullptr;
+  m[screen_px] = f;
+  return f;
+}
+#endif
+
 }  // namespace
 
-void jlp_ttf_install() { jlp::scale::g_font_source = ttf_font; }
+void jlp_ttf_install() {
+  jlp::scale::g_font_source = ttf_font;
+#ifdef JLP_HAS_ICONS
+  jlp::scale::g_icon_source = icon_font;
+#endif
+}

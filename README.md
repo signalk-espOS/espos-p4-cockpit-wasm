@@ -83,6 +83,8 @@ mod._jlp_set_value_string(pathPtr, textPtr)  // string values, e.g. steering.aut
 mod._jlp_set_value_null(pathPtr)  // the server set it to null: a bool reads false, a string empty
 mod.UTF8ToString(mod._jlp_widget_catalog())  // the firmware's /hello widgets;
                                              // drop the kinds a page cannot feed
+mod.UTF8ToString(mod._jlp_icons())  // the tab icons: { icons: [{ name, codepoint,
+                                    // source, license, viewBox, d }] }; "" without
 ```
 
 The `chart` widget draws tiles and AIS targets from the

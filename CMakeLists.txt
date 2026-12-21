@@ -95,6 +95,31 @@ add_custom_command(
   DEPENDS "${TTF_SOURCE}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
   VERBATIM)
 
+# The tab icons (main/jlp/icons): their TrueType font for a scaled layout,
+# as Montserrat above is for text, and their list with each outline, which
+# jlp_icons() hands the designer for its picker. A checkout from before
+# the icons builds without both.
+watched_file(ICON_TTF "${FW_ROOT}/icons/jlp_icons.ttf")
+watched_file(ICON_JSON "${FW_ROOT}/icons/jlp_icons.json")
+set(ICON_SRCS "")
+if(ICON_TTF AND ICON_JSON)
+  set(ICON_TTF_C "${CMAKE_BINARY_DIR}/jlp_icons_ttf.c")
+  set(ICON_JSON_C "${CMAKE_BINARY_DIR}/jlp_icons_json.c")
+  add_custom_command(
+    OUTPUT "${ICON_TTF_C}"
+    COMMAND "${CMAKE_COMMAND}" -DINPUT=${ICON_TTF} -DOUTPUT=${ICON_TTF_C}
+            -DNAME=jlp_icons_ttf -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${ICON_TTF}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    VERBATIM)
+  add_custom_command(
+    OUTPUT "${ICON_JSON_C}"
+    COMMAND "${CMAKE_COMMAND}" -DINPUT=${ICON_JSON} -DOUTPUT=${ICON_JSON_C}
+            -DNAME=jlp_icons_json -DTERMINATE=1 -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${ICON_JSON}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    VERBATIM)
+  set(ICON_SRCS "${ICON_TTF_C}" "${ICON_JSON_C}")
+endif()
+
 # Every widget source: widget_factory.cpp and the families beside it
 # (sail_widgets.cpp, ...). Globbed, so a checkout from before a family
 # existed still builds.
@@ -106,7 +131,11 @@ add_library(jlp_widgets STATIC
   ${FW_FONTS}
   "${CMAKE_SOURCE_DIR}/src/wasm_stubs.cpp"
   "${CMAKE_SOURCE_DIR}/src/ttf_fonts.cpp"
-  "${TTF_C}")
+  "${TTF_C}"
+  ${ICON_SRCS})
+if(ICON_SRCS)
+  target_compile_definitions(jlp_widgets PUBLIC JLP_HAS_ICONS=1)
+endif()
 target_include_directories(jlp_widgets PUBLIC
   # Shim dir first: satisfies notifications_registry.h's vestigial
   # freertos/*.h includes (it uses no FreeRTOS types in the header; the
@@ -147,7 +176,7 @@ target_link_options(jlp_wasm PRIVATE
   "-sINITIAL_MEMORY=33554432"
   "-sALLOW_MEMORY_GROWTH=1"
   "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','HEAPU8','UTF8ToString','stringToUTF8','lengthBytesUTF8','allocateUTF8']"
-  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_value_string','_jlp_set_value_null','_jlp_api_done','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_set_scale','_jlp_set_see_through','_jlp_set_glass','_jlp_widget_catalog','_jlp_map_tile','_jlp_map_tile_failed','_jlp_map_targets','_malloc','_free']"
+  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_value_string','_jlp_set_value_null','_jlp_api_done','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_set_scale','_jlp_set_see_through','_jlp_set_glass','_jlp_widget_catalog','_jlp_icons','_jlp_map_tile','_jlp_map_tile_failed','_jlp_map_targets','_malloc','_free']"
   "-sNO_EXIT_RUNTIME=1"
   "-sINVOKE_RUN=0"
   "-sMODULARIZE=1"
