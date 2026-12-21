@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.1 (2026-12-21)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Fixed
+* fix: drop the garbage_collect stub by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/50
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.6.0...v1.6.1
+
 ## 1.6.0 (2026-12-01)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
