@@ -139,12 +139,6 @@ int64_t SubjectRegistry::stream_rx_us(const std::string& path) const {
   return it == value_rx_us().end() ? 0 : it->second;
 }
 
-// Like the firmware, subjects outlive layouts: widgets of the previous
-// layout may still observe one during the swap, and a STRING subject points
-// into its entry's buffers. The firmware only drops subscriptions here, and
-// WASM has none.
-void SubjectRegistry::garbage_collect(const std::set<std::string>&) {}
-
 SubjectRegistry& registry() {
   static SubjectRegistry r;
   return r;
