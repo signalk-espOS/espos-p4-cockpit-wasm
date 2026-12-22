@@ -66,11 +66,26 @@ endif()
 # checkout from before they existed still builds.
 file(GLOB FW_FONTS CONFIGURE_DEPENDS "${FW_ROOT}/fonts/*.c")
 
-# The TrueType face a scaled layout draws its text in: LVGL's Montserrat
-# Medium (SIL OFL 1.1), the face the firmware's bitmap fonts come from.
-set(TTF_SOURCE "${LVGL_ROOT}/scripts/generators/built_in_font/Montserrat-Medium.ttf")
-if(NOT EXISTS "${TTF_SOURCE}")
-  message(FATAL_ERROR "Montserrat-Medium.ttf not found at ${TTF_SOURCE}")
+# `out` is `path` if that file exists, else empty. The build reconfigures
+# when the file comes or goes, which a plain EXISTS check would not
+# notice. Glob characters in the checkout's path are taken literally.
+function(watched_file out path)
+  string(REGEX REPLACE "([[*?])" "[\\1]" pattern "${path}")
+  file(GLOB found CONFIGURE_DEPENDS "${pattern}")
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+# The TrueType face a scaled layout draws its text in: Montserrat Medium
+# (SIL OFL 1.1), the file the firmware's bitmap fonts come from. The
+# firmware keeps it in main/jlp/fonts since LVGL 9.6.1 stopped shipping
+# it; an older checkout still has LVGL's copy.
+watched_file(TTF_SOURCE "${FW_ROOT}/fonts/Montserrat-Medium.ttf")
+if(NOT TTF_SOURCE)
+  watched_file(TTF_SOURCE
+    "${LVGL_ROOT}/scripts/generators/built_in_font/Montserrat-Medium.ttf")
+endif()
+if(NOT TTF_SOURCE)
+  message(FATAL_ERROR "Montserrat-Medium.ttf not found in ${FW_ROOT}/fonts or LVGL's scripts")
 endif()
 set(TTF_C "${CMAKE_BINARY_DIR}/montserrat_medium_ttf.c")
 add_custom_command(
