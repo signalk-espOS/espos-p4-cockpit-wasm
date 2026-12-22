@@ -21,6 +21,7 @@
 //   jlp_select_screen(id)         — show a screen as a tab tap would.
 //   jlp_pointer(x, y, pressed)    — touch in, in display pixels.
 //   jlp_widget_catalog()          — the kinds and fields this build has.
+//   jlp_icons()                   — the tab icons, with their outlines.
 // Writes leave through Module.jlpPut / Module.jlpAck, REST calls of the
 // v2 APIs through Module.jlpApi, answered by jlp_api_done (wasm_stubs.cpp).
 // LayoutManager itself stays out: persistence, the status strip and the
@@ -138,6 +139,10 @@ namespace jlp {
 void note_value_rx(const char* path);  // wasm_stubs.cpp
 void api_answered(int id, bool ok);    // wasm_stubs.cpp
 }
+
+#ifdef JLP_HAS_ICONS
+extern "C" const unsigned char jlp_icons_json[];  // embedded by CMakeLists.txt
+#endif
 
 extern "C" {
 
@@ -520,6 +525,18 @@ void jlp_pointer(int x, int y, int pressed) {
 // designer exactly the kinds this build renders.
 EMSCRIPTEN_KEEPALIVE
 const char* jlp_widget_catalog() { return jlp::kWidgetCatalogJson; }
+
+// The firmware's tab icons as JSON: each name with its code point, source
+// and SVG outline, the names /hello.display.tab_icons lists. The designer
+// draws its icon picker from it. "" when the firmware has no icons.
+EMSCRIPTEN_KEEPALIVE
+const char* jlp_icons() {
+#ifdef JLP_HAS_ICONS
+  return reinterpret_cast<const char*>(jlp_icons_json);
+#else
+  return "";
+#endif
+}
 
 EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_float(const char* path, float v) {
