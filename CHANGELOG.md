@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0 (2026-12-22)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat: draw tab icons and hand the designer their list by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/55
+### Fixed
+* fix: take Montserrat from the firmware by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/54
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.6.1...v1.7.0
+
 ## 1.6.1 (2026-12-21)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
