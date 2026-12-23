@@ -32,6 +32,7 @@
 #include <emscripten/bind.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <set>
 #include <string>
@@ -552,8 +553,13 @@ void jlp_set_value_float(const char* path, float v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  // The shortest text that reads back as the same float, so 0.1 arrives
+  // as "0.1" (the page's number) and not as 0.100000001.
   char text[32];
-  snprintf(text, sizeof text, "%.9g", (double)v);
+  for (int digits = 1; digits <= 9; digits++) {
+    snprintf(text, sizeof text, "%.*g", digits, (double)v);
+    if (strtof(text, nullptr) == v) break;
+  }
   if (set_as_text(s, text)) return;
   lv_subject_set_float(s, v);
 }
@@ -564,7 +570,7 @@ void jlp_set_value_int(const char* path, int v) {
   if (!s) return;
   jlp::note_value_rx(path);
   // The page sends every number to both setters, this one rounded; the
-  // float setter has already given a string subject the exact text.
+  // float setter has already given a string subject its text.
   if (s->type == LV_SUBJECT_TYPE_STRING) return;
   lv_subject_set_int(s, v);
 }
