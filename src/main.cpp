@@ -31,6 +31,7 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -554,11 +555,16 @@ void jlp_set_value_float(const char* path, float v) {
   if (!s) return;
   jlp::note_value_rx(path);
   // The shortest text that reads back as the same float, so 0.1 arrives
-  // as "0.1" (the page's number) and not as 0.100000001.
-  char text[32];
-  for (int digits = 1; digits <= 9; digits++) {
-    snprintf(text, sizeof text, "%.*g", digits, (double)v);
-    if (strtof(text, nullptr) == v) break;
+  // as "0.1" (the page's number) and not as 0.100000001; a whole number
+  // as itself, 12000 and not 1.2e+04.
+  char text[48];
+  if (v == truncf(v) && fabsf(v) < 1e15f) {
+    snprintf(text, sizeof text, "%.0f", (double)v);
+  } else {
+    for (int digits = 1; digits <= 9; digits++) {
+      snprintf(text, sizeof text, "%.*g", digits, (double)v);
+      if (strtof(text, nullptr) == v) break;
+    }
   }
   if (set_as_text(s, text)) return;
   lv_subject_set_float(s, v);
