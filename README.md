@@ -18,7 +18,7 @@ device) is the fallback when a panel happens to be connected.
 
 - `src/main.cpp` — JS bridge: `jlp_init(w, h)`, `jlp_resize(w, h)`,
   `jlp_apply_layout(json)`, `jlp_set_value_float/int/bool(path, v)`,
-  `jlp_set_path_meta(path, meta_json)` (zones + description),
+  `jlp_set_path_meta(path, meta_json)` (zones, description, and `updateContract`/`timeout` for the stale check),
   `jlp_set_notifications(snapshot_json)`, `jlp_set_theme(mode)`
   (`auto`, `day`, `dark` or `night`, as the panel's own setting would
   pick it; rebuilds the last layout). Disables SDL's
@@ -80,7 +80,7 @@ mod._jlp_pointer(x, y, 1)         // touch, in display pixels; 0 on release
 mod._jlp_select_screen(idPtr)     // 1 when shown
 mod._jlp_set_read_only(1)         // values only: tabs and swipes, no writes; 1 when set
 mod._jlp_set_value_string(pathPtr, textPtr)  // string values, e.g. steering.autopilot.state
-mod._jlp_set_value_null(pathPtr)  // the server set it to null: a bool reads false, a string empty
+mod._jlp_set_value_null(pathPtr)  // the server set it to null: a bool reads false, a string empty, a number a dash
 mod.UTF8ToString(mod._jlp_widget_catalog())  // the firmware's /hello widgets;
                                              // drop the kinds a page cannot feed
 mod.UTF8ToString(mod._jlp_icons())  // the tab icons: { icons: [{ name, codepoint,
