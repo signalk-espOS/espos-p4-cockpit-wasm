@@ -31,6 +31,7 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
+#include <cstdio>
 #include <deque>
 #include <set>
 #include <string>
@@ -538,11 +539,22 @@ const char* jlp_icons() {
 #endif
 }
 
+// A string subject (a select's bind) takes a number or boolean as its
+// JSON text, as the panel's registry stores the raw delta value.
+static bool set_as_text(lv_subject_t* s, const char* text) {
+  if (s->type != LV_SUBJECT_TYPE_STRING) return false;
+  lv_subject_copy_string(s, text);
+  return true;
+}
+
 EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_float(const char* path, float v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  char text[32];
+  snprintf(text, sizeof text, "%.9g", (double)v);
+  if (set_as_text(s, text)) return;
   lv_subject_set_float(s, v);
 }
 
@@ -551,6 +563,9 @@ void jlp_set_value_int(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  // The page sends every number to both setters, this one rounded; the
+  // float setter has already given a string subject the exact text.
+  if (s->type == LV_SUBJECT_TYPE_STRING) return;
   lv_subject_set_int(s, v);
 }
 
@@ -584,6 +599,7 @@ void jlp_set_value_bool(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  if (set_as_text(s, v ? "true" : "false")) return;
   lv_subject_set_int(s, v ? 1 : 0);
 }
 
