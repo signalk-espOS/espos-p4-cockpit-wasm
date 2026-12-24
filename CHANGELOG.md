@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.0 (2026-12-24)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat(values): feed numbers to string binds by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/59
+### Fixed
+* fix(values): show a dash for numbers set to null by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/58
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.7.1...v1.8.0
+
 ## 1.7.1 (2026-12-23)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
