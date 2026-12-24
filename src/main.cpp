@@ -8,7 +8,7 @@
 //   jlp_resize(w, h)              — follow a device of another size.
 //   jlp_apply_layout(json)        — render the layout, return "" on
 //                                   success or a UTF-8 error string.
-//   jlp_set_value_float(p, v)     — push a simulated SK float.
+//   jlp_set_value_float(p, v)     — push a simulated SK number (a double).
 //   jlp_set_value_int  (p, v)     — push a simulated SK int.
 //   jlp_set_value_bool (p, b)     — push a simulated SK bool.
 //   jlp_set_value_string(p, s)    — push a SK string (autopilot state).
@@ -31,6 +31,9 @@
 #include <emscripten/html5.h>
 #include <emscripten/bind.h>
 
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <set>
 #include <string>
@@ -538,12 +541,39 @@ const char* jlp_icons() {
 #endif
 }
 
+// A string subject (a select's bind) takes a number or boolean as its
+// JSON text, as the panel's registry stores the raw delta value.
+static bool set_as_text(lv_subject_t* s, const char* text) {
+  if (s->type != LV_SUBJECT_TYPE_STRING) return false;
+  lv_subject_copy_string(s, text);
+  return true;
+}
+
+// A double, as the page's number is: a whole number past 2^24 keeps its
+// digits, which a float parameter would round (16777217 to 16777216).
 EMSCRIPTEN_KEEPALIVE
-void jlp_set_value_float(const char* path, float v) {
+void jlp_set_value_float(const char* path, double v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
-  lv_subject_set_float(s, v);
+  if (s->type == LV_SUBJECT_TYPE_STRING) {
+    // The shortest text that reads back as the same number, so 0.1
+    // arrives as "0.1" (the page's number) and not as 0.1000000000000000055;
+    // a whole number in full below 1e21, as JavaScript writes it (12000,
+    // not 1.2e+04), so it fits the subject's 64 bytes.
+    char text[48];
+    if (std::isfinite(v) && v == std::trunc(v) && std::fabs(v) < 1e21) {
+      snprintf(text, sizeof text, "%.0f", v);
+    } else {
+      for (int digits = 1; digits <= 17; digits++) {
+        snprintf(text, sizeof text, "%.*g", digits, v);
+        if (strtod(text, nullptr) == v) break;
+      }
+    }
+    set_as_text(s, text);
+    return;
+  }
+  lv_subject_set_float(s, (float)v);
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -551,6 +581,9 @@ void jlp_set_value_int(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  // The page sends every number to both setters, this one rounded; the
+  // float setter has already given a string subject its exact text.
+  if (s->type == LV_SUBJECT_TYPE_STRING) return;
   lv_subject_set_int(s, v);
 }
 
@@ -586,6 +619,7 @@ void jlp_set_value_bool(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
+  if (set_as_text(s, v ? "true" : "false")) return;
   lv_subject_set_int(s, v ? 1 : 0);
 }
 
