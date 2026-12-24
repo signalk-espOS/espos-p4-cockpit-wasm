@@ -22,6 +22,7 @@
 
 #include "subject_registry.h"
 #include "zone_registry.h"
+#include "stale.h"
 #include "theme.h"
 #include "notifications_registry.h"
 #include "net/sk_put.h"
@@ -178,6 +179,7 @@ const std::string& ZoneRegistry::description(const std::string& path) const {
 
 void ZoneRegistry::apply_meta(const std::string& path,
                               const JsonObjectConst& meta) {
+  stale::note_meta(path, meta);
   std::vector<Zone> zones;
   JsonArrayConst arr = meta["zones"];
   if (!arr.isNull()) {
