@@ -559,10 +559,10 @@ void jlp_set_value_float(const char* path, double v) {
   if (s->type == LV_SUBJECT_TYPE_STRING) {
     // The shortest text that reads back as the same number, so 0.1
     // arrives as "0.1" (the page's number) and not as 0.1000000000000000055;
-    // a whole number in full, 12000 and not 1.2e+04 (the largest double
-    // needs 310 bytes).
-    char text[320];
-    if (std::isfinite(v) && v == std::trunc(v)) {
+    // a whole number in full below 1e21, as JavaScript writes it (12000,
+    // not 1.2e+04), so it fits the subject's 64 bytes.
+    char text[48];
+    if (std::isfinite(v) && v == std::trunc(v) && std::fabs(v) < 1e21) {
       snprintf(text, sizeof text, "%.0f", v);
     } else {
       for (int digits = 1; digits <= 17; digits++) {
