@@ -556,9 +556,9 @@ void jlp_set_value_float(const char* path, float v) {
   jlp::note_value_rx(path);
   // The shortest text that reads back as the same float, so 0.1 arrives
   // as "0.1" (the page's number) and not as 0.100000001; a whole number
-  // as itself, 12000 and not 1.2e+04.
+  // in full, 12000 and not 1.2e+04 (the largest float needs 40 bytes).
   char text[48];
-  if (v == truncf(v) && fabsf(v) < 1e15f) {
+  if (std::isfinite(v) && v == truncf(v)) {
     snprintf(text, sizeof text, "%.0f", (double)v);
   } else {
     for (int digits = 1; digits <= 9; digits++) {
@@ -575,9 +575,22 @@ void jlp_set_value_int(const char* path, int v) {
   lv_subject_t* s = jlp::registry().lookup(path);
   if (!s) return;
   jlp::note_value_rx(path);
-  // The page sends every number to both setters, this one rounded; the
-  // float setter has already given a string subject its text.
-  if (s->type == LV_SUBJECT_TYPE_STRING) return;
+  // The page sends every number to both setters, this one rounded, after
+  // the float setter has given a string subject its text. A whole number
+  // past 2^24 lost digits as a float (16777217 reads 16777216), so the
+  // exact integer replaces that text; a decimal, or a number the int
+  // could not hold, is no float of v and keeps the float's text.
+  if (s->type == LV_SUBJECT_TYPE_STRING) {
+    const char* cur = lv_subject_get_string(s);
+    char* end = nullptr;
+    const float f = cur ? strtof(cur, &end) : 0.f;
+    if (cur && end != cur && !*end && f == (float)v && f == truncf(f)) {
+      char text[16];
+      snprintf(text, sizeof text, "%d", v);
+      lv_subject_copy_string(s, text);
+    }
+    return;
+  }
   lv_subject_set_int(s, v);
 }
 
