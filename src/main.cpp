@@ -145,6 +145,7 @@ static void paint_screen() {
 namespace jlp {
 void note_value_rx(const char* path);  // wasm_stubs.cpp
 void api_answered(int id, bool ok);    // wasm_stubs.cpp
+void keep_acks_local(bool on);         // wasm_stubs.cpp
 }
 
 #ifdef JLP_HAS_ICONS
@@ -451,7 +452,9 @@ const char* jlp_run_layout(const char* json) {
 // Shows the running layout's alarms as the panel does: over the lower half
 // of the screen, for the levels its `notifications` block names, until
 // acknowledged (Module.jlpAck) or cleared. Off until asked for; silent, as
-// a page has no speaker of its own. Always 1.
+// a page has no speaker of its own. The overlay takes its size from the
+// display when it is first shown a layout, so it is for a page that keeps
+// one size and scale, as a browser display does. Always 1.
 EMSCRIPTEN_KEEPALIVE
 int jlp_set_alerts(int on) {
   run_alerts = on != 0;
@@ -532,12 +535,13 @@ int jlp_set_glass(int opacity) {
 }
 
 // A display that only shows values: touch still changes the screen, but
-// no widget acts on it. Holds for the running layout and every later one.
+// no widget acts on it, and an alarm's ACK closes it here alone. Holds for the running layout and every later one.
 // 0 when the running layout could not be covered; the mode is unchanged.
 EMSCRIPTEN_KEEPALIVE
 int jlp_set_read_only(int on) {
   if (player != nullptr && !player->set_read_only(on != 0)) return 0;
   run_read_only = on != 0;
+  jlp::keep_acks_local(run_read_only);
   return 1;
 }
 

@@ -131,8 +131,10 @@ itself is not drawn yet.
 `mod._jlp_set_alerts(1)` adds the firmware's alert overlay: an alarm from
 `jlp_set_notifications` covers the lower half of the running layout, for the
 levels its `notifications` block names, until it clears or its ACK is
-tapped. It makes no sound. Off by default, so a designer preview and a chart
-tile never pop one.
+tapped. With `_jlp_set_read_only(1)` the ACK stays on this display and
+`jlpAck` is not called. It makes no sound. Off by default, so a designer
+preview and a chart tile never pop one. The overlay is sized when it is
+first needed: set the display's size and scale before.
 
 ## Smoke test
 

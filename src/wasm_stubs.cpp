@@ -481,7 +481,14 @@ void api_answered(int id, bool ok) {
 }
 // As on the panel, the caller acks locally first; this only tells the
 // server, and answers false when no page is there to do it.
+// A display that only shows values keeps its ACKs to itself, whatever the
+// page does with the hook: the overlay lies above the pages that
+// LayoutPlayer::set_read_only covers.
+static bool g_acks_local = false;
+void keep_acks_local(bool on) { g_acks_local = on; }
+
 bool put_notification_ack(const std::string& path_after_prefix) {
+  if (g_acks_local) return false;
   return jlp_emit_ack(path_after_prefix.c_str()) != 0;
 }
 
