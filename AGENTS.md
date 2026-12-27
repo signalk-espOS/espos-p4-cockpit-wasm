@@ -36,7 +36,7 @@ firmware draws — no device required.
 |-----------------------------------|------------------------------------------------------|
 | [README.md](README.md)            | JS API + build / smoke-test instructions             |
 | [src/main.cpp](src/main.cpp)      | JS bridge: `jlp_init`, `jlp_apply_layout`, `jlp_set_value_*`, `jlp_set_path_meta`, `jlp_set_notifications` |
-| [src/wasm_stubs.cpp](src/wasm_stubs.cpp) | In-process stand-ins for SubjectRegistry / ZoneRegistry / NotificationsRegistry / sk_put |
+| [src/wasm_stubs.cpp](src/wasm_stubs.cpp) | In-process stand-ins for SubjectRegistry / ZoneRegistry / sk_put |
 | [src/lv_conf.h](src/lv_conf.h)    | LVGL config — must mirror firmware                   |
 | [CMakeLists.txt](CMakeLists.txt)  | Source paths into the firmware's ESP-IDF checkout    |
 

@@ -22,10 +22,13 @@
 //   jlp_pointer(x, y, pressed)    — touch in, in display pixels.
 //   jlp_widget_catalog()          — the kinds and fields this build has.
 //   jlp_icons()                   — the tab icons, with their outlines.
+//   jlp_set_alerts(on)            — the firmware's alert overlay over the
+//                                   running layout, as its `notifications`
+//                                   block asks.
 // Writes leave through Module.jlpPut / Module.jlpAck, REST calls of the
 // v2 APIs through Module.jlpApi, answered by jlp_api_done (wasm_stubs.cpp).
 // LayoutManager itself stays out: persistence, the status strip and the
-// device overlays belong to the panel.
+// overlays for the device's own settings belong to the panel.
 
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -54,6 +57,7 @@
 
 #include <ArduinoJson.h>
 
+#include "alert_overlay.h"
 #include "subject_registry.h"
 #include "zone_registry.h"
 #include "notifications_registry.h"
@@ -205,6 +209,30 @@ static std::string run_layout;
 static int run_top = 0;  // the status strip's height while the layout keeps it
 const char* jlp_run_layout(const char* json);
 
+// The alert overlay of a browser display, over the running layout. The
+// page asks for it (jlp_set_alerts): a designer preview and a chart tile
+// show no alarms of their own.
+static bool run_alerts = false;
+
+// Follows the running layout and its theme. The overlay is made on its
+// first use, so a page without alerts pays nothing for it, and after
+// run_parent, so it lies above the pages.
+static void sync_alerts() {
+  static bool made = false;
+  if (player == nullptr || !(run_alerts || made)) return;
+  if (!made) {
+    jlp::alert_overlay().init();
+    made = true;
+  }
+  JsonDocument doc;
+  jlp::AlertConfig config;
+  if (!deserializeJson(doc, run_layout)) {
+    config = jlp::parse_alert_config(doc.as<JsonObjectConst>());
+  }
+  jlp::alert_overlay().configure(run_alerts && config.enabled, config.levels);
+  jlp::alert_overlay().restyle();
+}
+
 // jlp_init runs once per page, usually before the designer knows which
 // device it talks to, and SDL stays bound to that first window. A panel
 // of another size (a 320x240 M5Stack Tough after the 1024x600 default)
@@ -352,6 +380,7 @@ const char* jlp_set_theme(const char* mode) {
       return err_storage.c_str();
     }
     paint_screen();
+    sync_alerts();
     return "";
   }
   if (last_layout.empty()) return "";
@@ -415,7 +444,19 @@ const char* jlp_run_layout(const char* json) {
   }
   if (json != run_layout.c_str()) run_layout = json;
   paint_screen();
+  sync_alerts();
   return "";
+}
+
+// Shows the running layout's alarms as the panel does: over the lower half
+// of the screen, for the levels its `notifications` block names, until
+// acknowledged (Module.jlpAck) or cleared. Off until asked for; silent, as
+// a page has no speaker of its own. Always 1.
+EMSCRIPTEN_KEEPALIVE
+int jlp_set_alerts(int on) {
+  run_alerts = on != 0;
+  sync_alerts();
+  return 1;
 }
 
 static void apply_factor(float scale) {

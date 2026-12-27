@@ -128,6 +128,8 @@ file(GLOB FW_WIDGETS CONFIGURE_DEPENDS "${FW_ROOT}/widgets/*.cpp")
 add_library(jlp_widgets STATIC
   ${FW_WIDGETS}
   "${FW_ROOT}/layout/layout_player.cpp"
+  "${FW_ROOT}/notifications_registry.cpp"
+  "${FW_ROOT}/alert_overlay.cpp"
   ${FW_FONTS}
   "${CMAKE_SOURCE_DIR}/src/wasm_stubs.cpp"
   "${CMAKE_SOURCE_DIR}/src/ttf_fonts.cpp"
@@ -138,9 +140,8 @@ if(ICON_SRCS)
 endif()
 target_include_directories(jlp_widgets PUBLIC
   # Shim dir first: satisfies notifications_registry.h's vestigial
-  # freertos/*.h includes (it uses no FreeRTOS types in the header; the
-  # real dependency is in the firmware .cpp we don't compile) without
-  # forking the firmware header.
+  # freertos/*.h includes and the esp_log / espos_sk ones of the firmware
+  # sources compiled above, without forking them.
   "${CMAKE_SOURCE_DIR}/src/shim"
   "${FW_ROOT}"
   "${FW_ROOT}/widgets"
@@ -176,7 +177,7 @@ target_link_options(jlp_wasm PRIVATE
   "-sINITIAL_MEMORY=33554432"
   "-sALLOW_MEMORY_GROWTH=1"
   "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','HEAPU8','UTF8ToString','stringToUTF8','lengthBytesUTF8','allocateUTF8']"
-  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_value_string','_jlp_set_value_null','_jlp_api_done','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_set_scale','_jlp_set_see_through','_jlp_set_glass','_jlp_widget_catalog','_jlp_icons','_jlp_map_tile','_jlp_map_tile_failed','_jlp_map_targets','_malloc','_free']"
+  "-sEXPORTED_FUNCTIONS=['_jlp_init','_jlp_resize','_jlp_apply_layout','_jlp_set_value_float','_jlp_set_value_int','_jlp_set_value_bool','_jlp_set_value_string','_jlp_set_value_null','_jlp_api_done','_jlp_set_path_meta','_jlp_set_notifications','_jlp_set_alerts','_jlp_set_theme','_jlp_run_layout','_jlp_select_screen','_jlp_set_read_only','_jlp_pointer','_jlp_set_scale','_jlp_set_see_through','_jlp_set_glass','_jlp_widget_catalog','_jlp_icons','_jlp_map_tile','_jlp_map_tile_failed','_jlp_map_targets','_malloc','_free']"
   "-sNO_EXIT_RUNTIME=1"
   "-sINVOKE_RUN=0"
   "-sMODULARIZE=1"
