@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.0 (2026-12-28)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat(alerts): draw the panel's alert overlay by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/62
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.8.0...v1.9.0
+
 ## 1.8.0 (2026-12-24)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
