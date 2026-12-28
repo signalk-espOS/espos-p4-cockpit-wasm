@@ -230,85 +230,6 @@ uint32_t color_for_state(ZoneState s) {
   return theme::state_color(1);
 }
 
-// ----- NotificationsRegistry --------------------------------------------
-
-void NotificationsRegistry::hook_sk_ws() { /* no SK in WASM */ }
-
-void NotificationsRegistry::apply(const std::string& path_after_prefix,
-                                  const JsonVariantConst& value) {
-  if (value.isNull()) {
-    map_.erase(path_after_prefix);
-  } else {
-    Notification n;
-    n.path = path_after_prefix;
-    n.message = (const char*)(value["message"] | "");
-    n.state = parse_not_state(value["state"] | "normal");
-    map_[path_after_prefix] = std::move(n);
-  }
-  fire_observers();
-}
-
-const Notification* NotificationsRegistry::most_severe() const {
-  const Notification* best = nullptr;
-  uint8_t best_sev = 0;
-  for (const auto& kv : map_) {
-    if (acked_.count(kv.first)) continue;
-    uint8_t sev = (uint8_t)kv.second.state;
-    if (sev > best_sev) { best_sev = sev; best = &kv.second; }
-  }
-  return best;
-}
-
-std::vector<Notification>
-NotificationsRegistry::snapshot(bool include_cleared) const {
-  std::vector<Notification> out;
-  out.reserve(map_.size());
-  for (const auto& kv : map_) {
-    // Match firmware: ack suppresses the alert-overlay popup only,
-    // not the list. The bus condition is still live.
-    if (!include_cleared) {
-      if (kv.second.state == NotState::Normal ||
-          kv.second.state == NotState::Nominal) continue;
-    }
-    out.push_back(kv.second);
-  }
-  // Sort by severity descending so the worst floats to the top —
-  // mirrors firmware behaviour.
-  std::sort(out.begin(), out.end(),
-            [](const Notification& a, const Notification& b) {
-              return (uint8_t)a.state > (uint8_t)b.state;
-            });
-  return out;
-}
-
-bool NotificationsRegistry::acknowledge(const std::string& path_after_prefix) {
-  auto it = map_.find(path_after_prefix);
-  if (it == map_.end()) return false;
-  acked_[path_after_prefix] = it->second.state;
-  fire_observers();
-  // The firmware answers whether the caller should also send the SK
-  // ack delta, and says no for a path it has seen re-assert from the
-  // bus. Nothing re-asserts in the preview, so a known path always
-  // gets the ack.
-  return true;
-}
-
-bool NotificationsRegistry::is_acknowledged(
-    const std::string& path_after_prefix) const {
-  return acked_.count(path_after_prefix) > 0;
-}
-
-void NotificationsRegistry::fire_observers() {
-  for (auto& s : observers_) {
-    if (s.cb) s.cb();
-  }
-}
-
-NotificationsRegistry& notifications() {
-  static NotificationsRegistry r;
-  return r;
-}
-
 // ----- voice ------------------------------------------------------------
 // The voice widgets (voice/PTT, mute_mic, mute_speaker, volume) are
 // panel-local: on the device they drive the Wyoming satellite and the audio
@@ -345,6 +266,7 @@ VoiceControl& voice() {
 // because a widget reads it back to draw itself.
 
 void Chime::set_muted(bool muted) { muted_ = muted; }
+void Chime::play(NotState /*state*/, bool /*ignore_mute*/) {}  // no sound here
 
 Chime& chime() {
   static Chime c;
@@ -559,7 +481,14 @@ void api_answered(int id, bool ok) {
 }
 // As on the panel, the caller acks locally first; this only tells the
 // server, and answers false when no page is there to do it.
+// A display that only shows values keeps its ACKs to itself, whatever the
+// page does with the hook: the overlay lies above the pages that
+// LayoutPlayer::set_read_only covers.
+static bool g_acks_local = false;
+void keep_acks_local(bool on) { g_acks_local = on; }
+
 bool put_notification_ack(const std::string& path_after_prefix) {
+  if (g_acks_local) return false;
   return jlp_emit_ack(path_after_prefix.c_str()) != 0;
 }
 
@@ -585,6 +514,11 @@ StreamStats stream_client_stats() { return StreamStats{}; }
 
 extern "C" int64_t esp_timer_get_time(void) {
   return static_cast<int64_t>(emscripten_get_now() * 1000.0);
+}
+
+extern "C" int espos_sk_subscribe(const char* /*pattern*/, int /*period_ms*/,
+                                  espos_sk_update_cb_t /*cb*/, void* /*arg*/) {
+  return -1;  // the page feeds the registry, see jlp_set_notifications
 }
 
 extern "C" esp_err_t espos_sk_get_server(espos_sk_server_t* /*out*/) {

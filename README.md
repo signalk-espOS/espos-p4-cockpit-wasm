@@ -30,7 +30,7 @@ device) is the fallback when a panel happens to be connected.
   `Module.jlpTargets`). Linked into the executable so it replaces the
   widget's weak defaults.
 - `src/wasm_stubs.cpp` — in-process implementations of the firmware's
-  `SubjectRegistry`, `ZoneRegistry`, `NotificationsRegistry`,
+  `SubjectRegistry`, `ZoneRegistry`,
   `net/sk_put.h`. Identical interfaces, no espOS / SignalK
   plumbing — values come from JS via `jlp_set_value_*`.
 - `src/lv_conf.h` — LVGL config mirroring the firmware's
@@ -63,7 +63,7 @@ the tab strip and page swipes, touch in and writes out.
 const mod = await createJlpWasm({
   canvas,
   jlpPut: (path, valueJson) => { /* PUT to Signal K */ },
-  // Reserved for the alert overlay, which this build does not draw yet.
+  // The alert overlay's ACK (see _jlp_set_alerts below).
   jlpAck: (pathAfterPrefix) => { /* state: normal delta */ },
   // REST of the v2 APIs (the autopilot): send as the signed-in user,
   // answer true for a 2xx. One at a time; the next waits for the answer.
@@ -126,7 +126,15 @@ const mod = await createJlpWasm({
 
 Pages start below the panel's 28 px status strip when the layout keeps
 `status_overlay`, so positions mean the same as on the panel; the strip
-itself and the alert overlay are not drawn yet.
+itself is not drawn yet.
+
+`mod._jlp_set_alerts(1)` adds the firmware's alert overlay: an alarm from
+`jlp_set_notifications` covers the lower half of the running layout, for the
+levels its `notifications` block names, until it clears or its ACK is
+tapped. With `_jlp_set_read_only(1)` the ACK stays on this display and
+`jlpAck` is not called. It makes no sound. Off by default, so a designer
+preview and a chart tile never pop one. The overlay is sized when it is
+first needed: set the display's size and scale before.
 
 ## Smoke test
 
@@ -195,8 +203,8 @@ cd ../espos-p4-cockpit && idf.py build
 
 ## What this is not
 
-- **Not a runtime.** No SK websocket, no PUTs, no notifications
-  registry consumer. Stubs are in-process only.
+- **Not a runtime.** No SK websocket, no PUTs of its own: values,
+  metadata and notifications come from the page, writes go back to it.
 - **Not pixel-perfect against arbitrary browsers.** Anti-aliasing,
   GPU compositor, and sub-pixel rounding can shift a pixel or two
   across Chrome/Firefox/Safari. But the LVGL output is identical to
