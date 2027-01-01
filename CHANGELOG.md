@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.1 (2027-01-01)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.9.0...v1.9.1
+
 ## 1.9.0 (2026-12-28)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
