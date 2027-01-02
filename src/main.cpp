@@ -629,12 +629,13 @@ void jlp_set_value_int(const char* path, int v) {
   // The page sends every number to both setters, this one rounded; the
   // float setter has already given a string subject its exact text.
   if (s->type == LV_SUBJECT_TYPE_STRING) return;
-  lv_subject_set_int(s, v);
+  // Kept off the no-reading mark, as the panel's stream does.
+  lv_subject_set_int(s, v == jlp::kNoReadingInt ? v + 1 : v);
 }
 
 // A path the server set to null, as the panel takes it: a bool reads
-// false, a string empty, a number no reading (a dash); a whole number
-// keeps its last value.
+// false, a string empty, a number no reading (a dash), a whole number no
+// reading too (a switch greys out).
 EMSCRIPTEN_KEEPALIVE
 void jlp_set_value_null(const char* path) {
   lv_subject_t* s = jlp::registry().lookup(path);
@@ -642,6 +643,7 @@ void jlp_set_value_null(const char* path) {
   if (!s || !kind) return;
   jlp::note_value_rx(path);
   if (*kind == jlp::SubjectKind::Float) lv_subject_set_float(s, jlp::kNoReading);
+  if (*kind == jlp::SubjectKind::Int) lv_subject_set_int(s, jlp::kNoReadingInt);
   if (*kind == jlp::SubjectKind::Bool) lv_subject_set_int(s, 0);
   if (*kind == jlp::SubjectKind::String) lv_subject_copy_string(s, "");
 }
