@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.0 (2027-01-02)
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### Added
+* feat: grey out controls without a value by @dirkwa in https://github.com/signalk-espOS/espos-p4-cockpit-wasm/pull/67
+
+
+**Full Changelog**: https://github.com/signalk-espOS/espos-p4-cockpit-wasm/compare/v1.9.2...v1.10.0
+
 ## 1.9.2 (2027-01-02)
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
